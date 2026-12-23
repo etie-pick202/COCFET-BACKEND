@@ -13,16 +13,20 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import { PaginationDto } from '../../../common/pagination';
 import {
+  CibleSondage,
   StatutSondage,
   TypeSondage,
   VisibiliteResultats,
@@ -30,6 +34,9 @@ import {
 
 /** Au-delà, la liste devient illisible et le dépouillement sans intérêt. */
 export const MAX_OPTIONS = 20;
+
+/** Plus que les promotions qui coexistent sur un campus. */
+export const MAX_PROMOTIONS = 20;
 
 /**
  * Une option à voter : un titre, et éventuellement une image.
@@ -149,10 +156,46 @@ export class CreerSondageDto {
   visibiliteResultats?: VisibiliteResultats;
 
   @ApiPropertyOptional({
-    default: true,
+    enum: CibleSondage,
+    isArray: true,
+    default: [CibleSondage.CAMPUS],
     description:
-      'Vrai : réservé aux membres du campus, reconnus à leur promotion. Un ' +
-      'visiteur extérieur ne pèse pas sur une décision interne.',
+      'À qui s’adresse le sondage, cumulable : seuls les destinataires ' +
+      'peuvent voter et sont prévenus à l’ouverture. TOUS (y compris les ' +
+      'extérieurs) ne se cumule avec rien ; CAMPUS vise quiconque a une ' +
+      'promotion ; FINISSANT la promotion du mandat en cours ; PROMOTION les ' +
+      'années listées dans `promotions` ; ALUMNI les promotions antérieures ; ' +
+      'EXTERNE les personnes sans promotion.',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayUnique()
+  @IsEnum(CibleSondage, { each: true })
+  @IsOptional()
+  cibles?: CibleSondage[];
+
+  @ApiPropertyOptional({
+    type: Number,
+    isArray: true,
+    example: [2027, 2028],
+    description:
+      'Années de sortie visées, requises avec la cible PROMOTION ; ignorées ' +
+      'sinon.',
+  })
+  @IsArray()
+  @ArrayMaxSize(MAX_PROMOTIONS)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(2000, { each: true })
+  @Max(2100, { each: true })
+  @IsOptional()
+  promotions?: number[];
+
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'Ancienne forme de `cibles` : vrai vise le campus, faux vise tout le ' +
+      'monde. Ignorée dès que `cibles` est fourni.',
   })
   @IsBoolean()
   @IsOptional()
@@ -182,6 +225,8 @@ export class MettreAJourSondageDto extends PartialType(
     'description',
     'deadline',
     'visibiliteResultats',
+    'cibles',
+    'promotions',
     'campusUniquement',
   ] as const),
 ) {

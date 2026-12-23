@@ -11,9 +11,17 @@ import { DataSource, In, QueryFailedError, Repository } from 'typeorm';
 import { Role, estAdministrateur } from '../../common/enums/role.enum';
 import { paginer, ResultatPagine, triAutorise } from '../../common/pagination';
 import { NettoyageFichiers } from '../file/nettoyage-fichiers.service';
+import { GenerationService } from '../generation/generation.service';
 import { TypeNotification } from '../notification/entities/notification.entity';
 import { NotificationService } from '../notification/notification.service';
 import { User } from '../user/entities/user.entity';
+import {
+  AUDIENCE_PAR_DEFAUT,
+  conditionSql,
+  estDestinataire,
+  libelleAudience,
+  normaliserAudience,
+} from './cible';
 import {
   CreerSondageDto,
   FiltreSondageDto,
@@ -23,6 +31,7 @@ import {
 import { OptionSondage } from './entities/option-sondage.entity';
 import { ParticipationSondage } from './entities/participation-sondage.entity';
 import {
+  CibleSondage,
   Sondage,
   StatutSondage,
   TypeSondage,
@@ -50,6 +59,9 @@ export class SondageService {
     private readonly dataSource: DataSource,
     private readonly notificationService: NotificationService,
     private readonly nettoyage: NettoyageFichiers,
+    @InjectRepository(User)
+    private readonly users: Repository<User>,
+    private readonly generationService: GenerationService,
   ) {}
 
   // ─────────────────────────────  Lecture  ──────────────────────────────
@@ -204,11 +216,24 @@ export class SondageService {
     const deadline = this.deadlineValide(dto.deadline);
     this.verifierTitresDistincts(dto.options.map((option) => option.texte));
 
-    const { options, evenementId, ...reste } = dto;
+    const {
+      options,
+      evenementId,
+      cibles,
+      promotions,
+      campusUniquement,
+      ...reste
+    } = dto;
+    const audience = normaliserAudience(
+      this.ciblesDemandees(cibles, campusUniquement) ??
+        AUDIENCE_PAR_DEFAUT.cibles,
+      promotions ?? [],
+    );
 
     const sondage = await this.sondages.save(
       this.sondages.create({
         ...reste,
+        ...audience,
         deadline,
         ...(evenementId ? { evenement: { id: evenementId } } : {}),
         // `cascade` sur la relation insère les options avec le sondage : deux
@@ -243,10 +268,23 @@ export class SondageService {
       );
     }
 
-    const { evenementId, ...reste } = dto;
+    const { evenementId, cibles, promotions, campusUniquement, ...reste } = dto;
+
+    // Une audience n'est réécrite que si la requête y touche : modifier la date
+    // limite ne doit pas la ramener à sa valeur par défaut. Les promotions
+    // déjà enregistrées complètent une requête qui ne change que les cibles.
+    const ciblesDemandees = this.ciblesDemandees(cibles, campusUniquement);
+    const audience =
+      ciblesDemandees !== undefined || promotions !== undefined
+        ? normaliserAudience(
+            ciblesDemandees ?? sondage.cibles,
+            promotions ?? sondage.promotions,
+          )
+        : null;
 
     await this.sondages.update(id, {
       ...reste,
+      ...(audience ?? {}),
       ...(dto.deadline ? { deadline: this.deadlineValide(dto.deadline) } : {}),
       // `null` détache le sondage de son événement ; l'absence du champ le
       // laisse tel quel. Les confondre rendrait le détachement impossible.
@@ -283,15 +321,7 @@ export class SondageService {
 
     await this.sondages.update(id, { statut: StatutSondage.ACTIF });
 
-    await this.notificationService.diffuser({
-      type: TypeNotification.SONDAGE,
-      titre: `Votre avis : ${sondage.titre}`,
-      message: `Vous avez jusqu’au ${sondage.deadline.toLocaleDateString('fr-FR')} pour répondre.`,
-      lien: `/sondages/${sondage.id}`,
-      // Un sondage réservé au campus ne s'annonce pas aux visiteurs : recevoir
-      // l'invitation puis un refus au moment de voter serait incompréhensible.
-      ...(sondage.campusUniquement ? { roles: [Role.STUDENT] } : {}),
-    });
+    await this.prevenirDestinataires(sondage);
 
     this.logger.log(`Sondage ouvert au vote : ${sondage.titre}`);
 
@@ -343,13 +373,13 @@ export class SondageService {
    */
   async voter(
     sondageId: string,
-    votant: Pick<User, 'id' | 'promotion'>,
+    votant: Pick<User, 'id' | 'promotion' | 'isFinissant'>,
     optionIds: string[],
   ): Promise<ResultatsSondage> {
     const sondage = await this.trouver(sondageId, { role: Role.ADMIN });
 
     this.verifierOuvert(sondage);
-    this.verifierEligibilite(sondage, votant);
+    await this.verifierEligibilite(sondage, votant);
     const choisies = this.verifierOptions(sondage, optionIds);
 
     try {
@@ -433,22 +463,94 @@ export class SondageService {
   }
 
   /**
-   * Vérifie l'appartenance au campus quand le sondage l'exige.
+   * Vérifie que le votant fait partie du public visé.
    *
    * Le critère est la **promotion**, non le rôle : un administrateur du bureau
    * est étudiant du campus et doit pouvoir répondre, alors que son rôle n'est
    * pas `STUDENT`. Inversement, un visiteur extérieur n'a pas de promotion et
-   * n'a pas à peser sur une décision interne.
+   * n'a pas à peser sur une décision interne. La règle elle-même — finissants,
+   * promotions, alumni… — est dans {@link estDestinataire}, la même que celle
+   * qui désigne les personnes prévenues à l'ouverture.
    */
-  private verifierEligibilite(
+  private async verifierEligibilite(
     sondage: Sondage,
-    votant: Pick<User, 'promotion'>,
-  ): void {
-    if (sondage.campusUniquement && votant.promotion === null) {
+    votant: Pick<User, 'promotion' | 'isFinissant'>,
+  ): Promise<void> {
+    const anneeMandat = await this.anneeDuMandat(sondage);
+
+    if (!estDestinataire(votant, sondage, anneeMandat)) {
       throw new ForbiddenException(
-        'Ce sondage est réservé aux membres du campus.',
+        `Ce sondage est réservé ${libelleAudience(sondage)}.`,
       );
     }
+  }
+
+  /**
+   * Année du mandat en cours, cherchée seulement pour les sondages qui en ont
+   * besoin : seuls les alumni se définissent par rapport à elle.
+   */
+  private async anneeDuMandat(sondage: Sondage): Promise<number | null> {
+    if (!sondage.cibles.includes(CibleSondage.ALUMNI)) {
+      return null;
+    }
+    return (await this.generationService.trouverActive())?.annee ?? null;
+  }
+
+  /**
+   * Annonce l'ouverture aux seules personnes concernées.
+   *
+   * Recevoir l'invitation puis un refus au moment de voter serait
+   * incompréhensible : la règle qui prévient est donc celle qui autorise.
+   * Aucun destinataire n'est un cas normal (promotion sans inscrits) ; l'envoi
+   * ne fait jamais échouer l'ouverture, comme toute notification groupée.
+   */
+  private async prevenirDestinataires(sondage: Sondage): Promise<void> {
+    const anneeMandat = await this.anneeDuMandat(sondage);
+    const condition = conditionSql(sondage, anneeMandat);
+
+    if (!condition) {
+      this.logger.warn(
+        `Sondage « ${sondage.titre} » : aucun public à prévenir ` +
+          '(cible alumni sans mandat actif, ou promotions vides).',
+      );
+      return;
+    }
+
+    const destinataires = await this.users
+      .createQueryBuilder('u')
+      .where('u.is_active = true')
+      // Même précaution que la diffusion générale : pas de message à une boîte
+      // qui n'a jamais confirmé vouloir en recevoir.
+      .andWhere('u.email_verifie_le IS NOT NULL')
+      .andWhere(condition.sql, condition.parametres)
+      .getMany();
+
+    await this.notificationService.notifierPlusieurs(destinataires, {
+      type: TypeNotification.SONDAGE,
+      titre: `Votre avis : ${sondage.titre}`,
+      message: `Vous avez jusqu’au ${sondage.deadline.toLocaleDateString('fr-FR')} pour répondre.`,
+      lien: `/sondages/${sondage.id}`,
+    });
+  }
+
+  /**
+   * Les cibles demandées, avec l'ancien booléen en repli.
+   *
+   * `cibles` l'emporte. `campusUniquement` n'est plus que la forme que
+   * l'administration envoyait avant ce champ : vrai vise le campus, faux vise
+   * tout le monde, ce que ces deux valeurs signifiaient déjà.
+   */
+  private ciblesDemandees(
+    cibles: CibleSondage[] | undefined,
+    campusUniquement: boolean | undefined,
+  ): CibleSondage[] | undefined {
+    if (cibles !== undefined) {
+      return cibles;
+    }
+    if (campusUniquement === undefined) {
+      return undefined;
+    }
+    return [campusUniquement ? CibleSondage.CAMPUS : CibleSondage.TOUS];
   }
 
   /** Confronte les options reçues à celles du sondage, et au type de vote. */
