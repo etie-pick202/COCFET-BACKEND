@@ -21,6 +21,29 @@ export enum StatutSondage {
   CLOS = 'CLOS',
 }
 
+/**
+ * À qui s'adresse un sondage. Cumulable : « finissants » et « alumni » visent
+ * les deux publics.
+ *
+ * Décrit en termes du domaine et non en rôles bruts : « finissant » et
+ * « alumni » ne sont pas des rôles mais des statuts déduits de la promotion et
+ * du mandat en cours.
+ */
+export enum CibleSondage {
+  /** Tout le monde, y compris les personnes extérieures au campus. */
+  TOUS = 'TOUS',
+  /** Les membres du campus : quiconque a une promotion. */
+  CAMPUS = 'CAMPUS',
+  /** La promotion qui termine son cursus (génération active). */
+  FINISSANT = 'FINISSANT',
+  /** Une ou plusieurs promotions précises, listées dans `promotions`. */
+  PROMOTION = 'PROMOTION',
+  /** Les anciens : promotion antérieure à celle du mandat en cours. */
+  ALUMNI = 'ALUMNI',
+  /** Les personnes extérieures au campus, sans promotion. */
+  EXTERNE = 'EXTERNE',
+}
+
 /** Moment à partir duquel les résultats deviennent visibles des votants. */
 export enum VisibiliteResultats {
   TOUJOURS = 'TOUJOURS',
@@ -72,9 +95,16 @@ export class Sondage extends BaseEntity {
   @Column({ name: 'total_votes', type: 'int', default: 0 })
   totalVotes: number;
 
-  /** Réservé aux étudiants du campus lorsque vrai. */
-  @Column({ name: 'campus_uniquement', default: true })
-  campusUniquement: boolean;
+  /**
+   * À qui le sondage s'adresse. Décide qui peut voter et qui est prévenu à
+   * l'ouverture. Par défaut le campus, comme l'ancien `campusUniquement`.
+   */
+  @Column({ type: 'jsonb', default: () => `'["CAMPUS"]'` })
+  cibles: CibleSondage[];
+
+  /** Années de sortie visées, avec la cible `PROMOTION` ; vide sinon. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  promotions: number[];
 
   /**
    * Événement que le sondage accompagne : choix du thème d'un gala, du menu,

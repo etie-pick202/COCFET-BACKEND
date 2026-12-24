@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { FileModule } from '../file/file.module';
+import { GenerationModule } from '../generation/generation.module';
 import { NotificationModule } from '../notification/notification.module';
+import { User } from '../user/entities/user.entity';
 import { UserModule } from '../user/user.module';
 import { OptionSondage } from './entities/option-sondage.entity';
 import { ParticipationSondage } from './entities/participation-sondage.entity';
@@ -17,7 +19,11 @@ import { SondageService } from './sondage.service';
       OptionSondage,
       Vote,
       ParticipationSondage,
+      // Pour retrouver les personnes à prévenir à l'ouverture d'un sondage.
+      User,
     ]),
+    // L'année du mandat situe les alumni et les finissants.
+    GenerationModule,
     NotificationModule,
     // Pour effacer les images d'un sondage supprimé avant son premier vote.
     FileModule,
