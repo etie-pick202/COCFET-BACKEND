@@ -30,6 +30,14 @@ minimumReleaseAgeExclude:
 # versions corrigées. À réévaluer quand les paquets parents auront été mis à
 # jour en amont.
 overrides:
+  # cross-spawn : injection/contournement (critique) corrigé en 7.1.1, même branche 7
+  # que celle demandée par l'arbre mjml.
+  cross-spawn: '>=7.1.1 <8.0.0'
+  # parse5 / domutils : deni de service (hautes), remontes par cheerio et
+  # htmlparser2 dans l'arbre mjml. Aucun code du depot n'appelle mjml (les
+  # gabarits sont en Handlebars) ; les tests de rendu des gabarits passent.
+  parse5: '>=8.1.1'
+  domutils: '>=4.0.3'
   # Failles hautes (GHSA-v53p-9fqp-m79j, GHSA-prgh-xp8r-p3m5) sur la branche 9 :
   # aucun correctif n'y est publie, ils ne le sont qu'a partir de la 10.0.9.
   # Le passage a la v10 est donc imposé. Il est sans risque pour
