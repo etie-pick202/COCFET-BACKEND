@@ -7,11 +7,13 @@ import {
 import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import { Role } from '../../common/enums/role.enum';
 import { NettoyageFichiers } from '../file/nettoyage-fichiers.service';
+import { GenerationService } from '../generation/generation.service';
 import { NotificationService } from '../notification/notification.service';
 import { User } from '../user/entities/user.entity';
 import { OptionSondage } from './entities/option-sondage.entity';
 import { ParticipationSondage } from './entities/participation-sondage.entity';
 import {
+  CibleSondage,
   Sondage,
   StatutSondage,
   TypeSondage,
@@ -53,13 +55,27 @@ describe('SondageService', () => {
     create: jest.Mock;
     increment: jest.Mock;
   };
-  let diffuser: jest.Mock<Promise<number>, [Record<string, unknown>]>;
+  let notifierPlusieurs: jest.Mock<
+    Promise<number>,
+    [User[], Record<string, unknown>]
+  >;
+  /** Les personnes que la requête des destinataires rendrait. */
+  let destinataires: User[];
+  let requeteDestinataires: {
+    where: jest.Mock;
+    andWhere: jest.Mock;
+    getMany: jest.Mock;
+  };
+  let users: { createQueryBuilder: jest.Mock };
+  let trouverActive: jest.Mock<Promise<{ annee: number } | null>, []>;
 
   const votant = (
     promotion: number | null = 2027,
-  ): Pick<User, 'id' | 'promotion'> => ({
+    isFinissant = false,
+  ): Pick<User, 'id' | 'promotion' | 'isFinissant'> => ({
     id: '99999999-9999-4999-8999-999999999999',
     promotion,
+    isFinissant,
   });
 
   const sondage = (surcharge: Partial<Sondage> = {}): Sondage =>
@@ -69,7 +85,8 @@ describe('SondageService', () => {
       statut: StatutSondage.ACTIF,
       type: TypeSondage.CHOIX_UNIQUE,
       isAnonyme: false,
-      campusUniquement: true,
+      cibles: [CibleSondage.CAMPUS],
+      promotions: [],
       deadline: DEMAIN,
       visibiliteResultats: VisibiliteResultats.APRES_VOTE,
       totalVotes: 4,
@@ -81,9 +98,21 @@ describe('SondageService', () => {
     }) as Sondage;
 
   beforeEach(() => {
-    diffuser = jest
-      .fn<Promise<number>, [Record<string, unknown>]>()
+    notifierPlusieurs = jest
+      .fn<Promise<number>, [User[], Record<string, unknown>]>()
       .mockResolvedValue(1);
+
+    destinataires = [{ id: 'u1' } as User, { id: 'u2' } as User];
+    requeteDestinataires = {
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn(() => Promise.resolve(destinataires)),
+    };
+    users = { createQueryBuilder: jest.fn(() => requeteDestinataires) };
+    // Mandat en cours : la promotion 2027 termine ; 2025 est déjà sortie.
+    trouverActive = jest
+      .fn<Promise<{ annee: number } | null>, []>()
+      .mockResolvedValue({ annee: 2027 });
 
     gestionnaire = {
       insert: jest.fn(() => Promise.resolve({})),
@@ -124,8 +153,10 @@ describe('SondageService', () => {
         transaction: (travail: (g: unknown) => Promise<unknown>) =>
           travail(gestionnaire),
       } as unknown as DataSource,
-      { diffuser } as unknown as NotificationService,
+      { notifierPlusieurs } as unknown as NotificationService,
       { retirer: jest.fn() } as unknown as NettoyageFichiers,
+      users as unknown as Repository<User>,
+      { trouverActive } as unknown as GenerationService,
     );
   });
 
@@ -263,11 +294,97 @@ describe('SondageService', () => {
     });
 
     it('accepte un extérieur quand le sondage est ouvert à tous', async () => {
-      sondages.findOne.mockResolvedValue(sondage({ campusUniquement: false }));
+      sondages.findOne.mockResolvedValue(
+        sondage({ cibles: [CibleSondage.TOUS] }),
+      );
 
       await expect(
         service.voter('un-id', votant(null), [OPTION_A]),
       ).resolves.toBeDefined();
+    });
+
+    describe('selon le public visé', () => {
+      const viser = (cibles: CibleSondage[], promotions: number[] = []) =>
+        sondages.findOne.mockResolvedValue(sondage({ cibles, promotions }));
+
+      it('réserve un sondage aux finissants', async () => {
+        viser([CibleSondage.FINISSANT]);
+
+        await expect(
+          service.voter('un-id', votant(2027, true), [OPTION_A]),
+        ).resolves.toBeDefined();
+        await expect(
+          service.voter('un-id', votant(2028, false), [OPTION_A]),
+        ).rejects.toThrow('Ce sondage est réservé aux finissants.');
+      });
+
+      it('réserve un sondage à des promotions précises', async () => {
+        viser([CibleSondage.PROMOTION], [2027, 2028]);
+
+        await expect(
+          service.voter('un-id', votant(2028), [OPTION_A]),
+        ).resolves.toBeDefined();
+        await expect(
+          service.voter('un-id', votant(2026), [OPTION_A]),
+        ).rejects.toThrow('réservé aux promotions 2027 et 2028');
+        await expect(
+          service.voter('un-id', votant(null), [OPTION_A]),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('situe les alumni par rapport au mandat en cours', async () => {
+        viser([CibleSondage.ALUMNI]);
+
+        await expect(
+          service.voter('un-id', votant(2025), [OPTION_A]),
+        ).resolves.toBeDefined();
+        // La promotion du mandat est finissante, pas encore alumni.
+        await expect(
+          service.voter('un-id', votant(2027), [OPTION_A]),
+        ).rejects.toThrow('réservé aux alumni');
+      });
+
+      it('ne devine pas les alumni sans mandat actif', async () => {
+        viser([CibleSondage.ALUMNI]);
+        trouverActive.mockResolvedValue(null);
+
+        await expect(
+          service.voter('un-id', votant(2020), [OPTION_A]),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('réserve un sondage aux externes', async () => {
+        viser([CibleSondage.EXTERNE]);
+
+        await expect(
+          service.voter('un-id', votant(null), [OPTION_A]),
+        ).resolves.toBeDefined();
+        await expect(
+          service.voter('un-id', votant(2027), [OPTION_A]),
+        ).rejects.toThrow('personnes extérieures au campus');
+      });
+
+      it('cumule les publics visés', async () => {
+        viser([CibleSondage.FINISSANT, CibleSondage.EXTERNE]);
+
+        await expect(
+          service.voter('un-id', votant(2027, true), [OPTION_A]),
+        ).resolves.toBeDefined();
+        await expect(
+          service.voter('un-id', votant(null), [OPTION_A]),
+        ).resolves.toBeDefined();
+        await expect(
+          service.voter('un-id', votant(2026), [OPTION_A]),
+        ).rejects.toThrow('aux finissants ou aux personnes extérieures');
+      });
+
+      it('n’interroge le mandat que pour les alumni', async () => {
+        viser([CibleSondage.FINISSANT]);
+
+        await service.voter('un-id', votant(2027, true), [OPTION_A]);
+
+        expect(trouverActive).not.toHaveBeenCalled();
+      });
     });
 
     it('refuse une option étrangère au sondage', async () => {
@@ -393,6 +510,87 @@ describe('SondageService', () => {
       );
     });
 
+    describe('public visé', () => {
+      const base = {
+        titre: 'Thème du gala',
+        options: [{ texte: 'A' }, { texte: 'B' }],
+        deadline: DEMAIN.toISOString(),
+      };
+
+      it('vise le campus quand rien n’est précisé', async () => {
+        await service.creer(base);
+
+        expect(sondages.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            cibles: [CibleSondage.CAMPUS],
+            promotions: [],
+          }),
+        );
+      });
+
+      it('enregistre les cibles et range les promotions', async () => {
+        await service.creer({
+          ...base,
+          cibles: [CibleSondage.PROMOTION, CibleSondage.ALUMNI],
+          promotions: [2028, 2027, 2028],
+        });
+
+        expect(sondages.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            cibles: [CibleSondage.PROMOTION, CibleSondage.ALUMNI],
+            promotions: [2027, 2028],
+          }),
+        );
+      });
+
+      it('refuse « tous » combiné à une autre cible', async () => {
+        await expect(
+          service.creer({
+            ...base,
+            cibles: [CibleSondage.TOUS, CibleSondage.FINISSANT],
+          }),
+        ).rejects.toThrow(BadRequestException);
+      });
+
+      it('refuse des promotions visées sans aucune promotion', async () => {
+        await expect(
+          service.creer({ ...base, cibles: [CibleSondage.PROMOTION] }),
+        ).rejects.toThrow('au moins une promotion');
+      });
+
+      it('traduit l’ancien booléen quand les cibles sont absentes', async () => {
+        await service.creer({ ...base, campusUniquement: false });
+        expect(sondages.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({ cibles: [CibleSondage.TOUS] }),
+        );
+
+        await service.creer({ ...base, campusUniquement: true });
+        expect(sondages.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({ cibles: [CibleSondage.CAMPUS] }),
+        );
+      });
+
+      it('laisse les cibles l’emporter sur l’ancien booléen', async () => {
+        await service.creer({
+          ...base,
+          cibles: [CibleSondage.FINISSANT],
+          campusUniquement: false,
+        });
+
+        expect(sondages.create).toHaveBeenCalledWith(
+          expect.objectContaining({ cibles: [CibleSondage.FINISSANT] }),
+        );
+      });
+
+      it('n’enregistre jamais l’ancien champ, qui n’est plus une colonne', async () => {
+        await service.creer({ ...base, campusUniquement: false });
+
+        expect(sondages.create.mock.calls[0][0]).not.toHaveProperty(
+          'campusUniquement',
+        );
+      });
+    });
+
     it('rattache le sondage à un événement quand il est fourni', async () => {
       await service.creer({
         titre: 'Thème du gala',
@@ -442,33 +640,81 @@ describe('SondageService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('annonce l’ouverture du vote', async () => {
-      sondages.findOne.mockResolvedValue(
-        sondage({ statut: StatutSondage.BROUILLON }),
-      );
+    describe('annonce de l’ouverture', () => {
+      const ouvrirAvec = async (
+        cibles: CibleSondage[],
+        promotions: number[] = [],
+      ) => {
+        sondages.findOne.mockResolvedValue(
+          sondage({ statut: StatutSondage.BROUILLON, cibles, promotions }),
+        );
+        await service.activer('un-id');
+      };
 
-      await service.activer('un-id');
+      it('prévient les personnes visées', async () => {
+        await ouvrirAvec([CibleSondage.CAMPUS]);
 
-      expect(diffuser).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'SONDAGE', roles: [Role.STUDENT] }),
-      );
-    });
+        expect(notifierPlusieurs).toHaveBeenCalledWith(
+          destinataires,
+          expect.objectContaining({
+            type: 'SONDAGE',
+            lien: '/sondages/11111111-1111-4111-8111-111111111111',
+          }),
+        );
+      });
 
-    it('annonce à tous un sondage ouvert aux extérieurs', async () => {
-      sondages.findOne.mockResolvedValue(
-        sondage({ statut: StatutSondage.BROUILLON, campusUniquement: false }),
-      );
+      it('ne prévient que les comptes actifs à l’adresse confirmée', async () => {
+        await ouvrirAvec([CibleSondage.CAMPUS]);
 
-      await service.activer('un-id');
+        expect(requeteDestinataires.where).toHaveBeenCalledWith(
+          'u.is_active = true',
+        );
+        expect(requeteDestinataires.andWhere).toHaveBeenCalledWith(
+          'u.email_verifie_le IS NOT NULL',
+        );
+      });
 
-      expect(diffuser.mock.calls[0][0]).not.toHaveProperty('roles');
+      it.each([
+        [[CibleSondage.TOUS], 'TRUE'],
+        [[CibleSondage.CAMPUS], 'u.promotion IS NOT NULL'],
+        [[CibleSondage.FINISSANT], 'u.is_finissant = true'],
+        [[CibleSondage.EXTERNE], 'u.promotion IS NULL'],
+      ])('traduit %j en critère SQL', async (cibles, attendu) => {
+        await ouvrirAvec(cibles);
+
+        expect(requeteDestinataires.andWhere).toHaveBeenCalledWith(
+          expect.stringContaining(attendu),
+          expect.anything(),
+        );
+      });
+
+      it('transmet les promotions et l’année du mandat', async () => {
+        await ouvrirAvec([CibleSondage.PROMOTION, CibleSondage.ALUMNI], [2027]);
+
+        expect(requeteDestinataires.andWhere).toHaveBeenCalledWith(
+          expect.stringContaining('u.promotion IN (:...promotionsVisees)'),
+          { promotionsVisees: [2027], anneeMandat: 2027 },
+        );
+      });
+
+      it('ne prévient personne quand le public n’existe pas', async () => {
+        trouverActive.mockResolvedValue(null);
+
+        await ouvrirAvec([CibleSondage.ALUMNI]);
+
+        expect(notifierPlusieurs).not.toHaveBeenCalled();
+        // Le sondage s'ouvre quand même : seul l'envoi est sans objet.
+        expect(sondages.update).toHaveBeenCalledWith('un-id', {
+          statut: StatutSondage.ACTIF,
+        });
+      });
     });
 
     it('ne renotifie pas un sondage déjà ouvert', async () => {
       // Une prolongation de la date limite ne doit pas réveiller la promotion.
       await service.activer('un-id');
 
-      expect(diffuser).not.toHaveBeenCalled();
+      expect(notifierPlusieurs).not.toHaveBeenCalled();
       expect(sondages.update).not.toHaveBeenCalled();
     });
 
@@ -507,6 +753,82 @@ describe('SondageService', () => {
       await service.supprimer('un-id');
 
       expect(sondages.delete).toHaveBeenCalledWith('un-id');
+    });
+
+    describe('modification du public visé', () => {
+      it('change les cibles en gardant les promotions déjà enregistrées', async () => {
+        sondages.findOne.mockResolvedValue(
+          sondage({
+            statut: StatutSondage.BROUILLON,
+            cibles: [CibleSondage.PROMOTION],
+            promotions: [2027],
+          }),
+        );
+
+        await service.mettreAJour('un-id', {
+          cibles: [CibleSondage.PROMOTION, CibleSondage.ALUMNI],
+        });
+
+        expect(sondages.update).toHaveBeenCalledWith(
+          'un-id',
+          expect.objectContaining({
+            cibles: [CibleSondage.PROMOTION, CibleSondage.ALUMNI],
+            promotions: [2027],
+          }),
+        );
+      });
+
+      it('vide les promotions quand la cible promotion disparaît', async () => {
+        sondages.findOne.mockResolvedValue(
+          sondage({
+            cibles: [CibleSondage.PROMOTION],
+            promotions: [2027],
+          }),
+        );
+
+        await service.mettreAJour('un-id', {
+          cibles: [CibleSondage.FINISSANT],
+        });
+
+        expect(sondages.update).toHaveBeenCalledWith(
+          'un-id',
+          expect.objectContaining({
+            cibles: [CibleSondage.FINISSANT],
+            promotions: [],
+          }),
+        );
+      });
+
+      it('ne touche pas au public quand la requête n’en parle pas', async () => {
+        await service.mettreAJour('un-id', { description: 'Autre chose' });
+
+        const donnees = sondages.update.mock.calls[0][1] as Record<
+          string,
+          unknown
+        >;
+        expect(donnees).not.toHaveProperty('cibles');
+        expect(donnees).not.toHaveProperty('promotions');
+        expect(donnees).not.toHaveProperty('campusUniquement');
+      });
+
+      it('traduit l’ancien booléen sans l’enregistrer tel quel', async () => {
+        await service.mettreAJour('un-id', { campusUniquement: false });
+
+        const donnees = sondages.update.mock.calls[0][1] as Record<
+          string,
+          unknown
+        >;
+        expect(donnees.cibles).toEqual([CibleSondage.TOUS]);
+        expect(donnees).not.toHaveProperty('campusUniquement');
+      });
+
+      it('refuse un public invalide', async () => {
+        await expect(
+          service.mettreAJour('un-id', {
+            cibles: [CibleSondage.TOUS, CibleSondage.ALUMNI],
+          }),
+        ).rejects.toThrow(BadRequestException);
+      });
     });
 
     it('refuse de retoucher un sondage clos', async () => {

@@ -11,6 +11,10 @@ import { Generation } from './../src/modules/generation/entities/generation.enti
 import { MailService } from './../src/modules/mail/mail.service';
 import { OptionSondage } from './../src/modules/sondage/entities/option-sondage.entity';
 import { ParticipationSondage } from './../src/modules/sondage/entities/participation-sondage.entity';
+import {
+  Notification,
+  TypeNotification,
+} from './../src/modules/notification/entities/notification.entity';
 import { Sondage } from './../src/modules/sondage/entities/sondage.entity';
 import { Vote } from './../src/modules/sondage/entities/vote.entity';
 import {
@@ -44,6 +48,7 @@ describe('Sondages (e2e)', () => {
   let votes: Repository<Vote>;
   let participations: Repository<ParticipationSondage>;
   let generations: Repository<Generation>;
+  let notifications: Repository<Notification>;
 
   let admin: CompteDeTest;
   let etudiant: CompteDeTest;
@@ -128,6 +133,7 @@ describe('Sondages (e2e)', () => {
     votes = app.get(getRepositoryToken(Vote));
     participations = app.get(getRepositoryToken(ParticipationSondage));
     generations = app.get(getRepositoryToken(Generation));
+    notifications = app.get(getRepositoryToken(Notification));
   });
 
   const purger = async (): Promise<void> => {
@@ -392,7 +398,7 @@ describe('Sondages (e2e)', () => {
     });
 
     it('ouvre au visiteur un sondage qui ne réserve pas', async () => {
-      const { id, optionIds } = await ouvrir({ campusUniquement: false });
+      const { id, optionIds } = await ouvrir({ cibles: ['TOUS'] });
 
       await voter(id, externe, [optionIds[0]]).expect(201);
     });
@@ -481,7 +487,7 @@ describe('Sondages (e2e)', () => {
     });
 
     it('répartit les voix par promotion', async () => {
-      const { id, optionIds } = await ouvrir({ campusUniquement: false });
+      const { id, optionIds } = await ouvrir({ cibles: ['TOUS'] });
       await voter(id, etudiant, [optionIds[0]]).expect(201);
       await voter(id, externe, [optionIds[1]]).expect(201);
 
@@ -555,6 +561,217 @@ describe('Sondages (e2e)', () => {
       ).body as { donnees: { id: string }[] };
 
       expect(corps.donnees.map((s) => s.id)).toContain(ouvert.id);
+    });
+  });
+  describe('public visé', () => {
+    /** Un compte du campus, avec la promotion et le statut voulus. */
+    const compte = (promotion: number | null, isFinissant = false) =>
+      creerCompteAuthentifie(app, {
+        role: promotion === null ? Role.VISITOR : Role.STUDENT,
+        promotion,
+        isFinissant,
+      });
+
+    /** Identifiants des personnes à qui l'ouverture a été annoncée. */
+    const prevenus = async (): Promise<string[]> => {
+      const lignes = await notifications.find({
+        where: { type: TypeNotification.SONDAGE },
+        relations: { user: true },
+      });
+      return lignes.map((ligne) => ligne.user.id);
+    };
+
+    it('garde le public visé et le restitue', async () => {
+      const { id } = (
+        await creer({
+          cibles: ['PROMOTION', 'ALUMNI'],
+          promotions: [2028, 2027],
+        }).expect(201)
+      ).body as { id: string };
+
+      const corps = (await consulter(id, admin).expect(200)).body as {
+        cibles: string[];
+        promotions: number[];
+      };
+      expect(corps.cibles).toEqual(['PROMOTION', 'ALUMNI']);
+      expect(corps.promotions).toEqual([2027, 2028]);
+    });
+
+    it('vise le campus quand rien n’est précisé', async () => {
+      const { id } = (await creer().expect(201)).body as { id: string };
+
+      const corps = (await consulter(id, admin).expect(200)).body as {
+        cibles: string[];
+        promotions: number[];
+      };
+      expect(corps.cibles).toEqual(['CAMPUS']);
+      expect(corps.promotions).toEqual([]);
+    });
+
+    it.each([
+      ['une cible inconnue', { cibles: ['TOUT_LE_MONDE'] }],
+      ['aucune cible', { cibles: [] }],
+      ['« tous » avec une autre cible', { cibles: ['TOUS', 'ALUMNI'] }],
+      ['des promotions visées sans année', { cibles: ['PROMOTION'] }],
+      [
+        'une année hors du possible',
+        { cibles: ['PROMOTION'], promotions: [1850] },
+      ],
+      ['une année qui n’en est pas une', { promotions: ['2027'] }],
+    ])('refuse %s', async (_cas, corps) => {
+      await creer(corps).expect(400);
+    });
+
+    it('accepte encore l’ancien champ du formulaire', async () => {
+      const { id, optionIds } = await ouvrir({ campusUniquement: false });
+
+      await voter(id, externe, [optionIds[0]]).expect(201);
+    });
+
+    it('réserve le vote aux finissants', async () => {
+      const finissant = await compte(2027, true);
+      const { id, optionIds } = await ouvrir({ cibles: ['FINISSANT'] });
+
+      await voter(id, finissant, [optionIds[0]]).expect(201);
+      const refus = await voter(id, etudiant, [optionIds[0]]).expect(403);
+      expect((refus.body as { message: string }).message).toContain(
+        'réservé aux finissants',
+      );
+      await voter(id, externe, [optionIds[0]]).expect(403);
+    });
+
+    it('réserve le vote à des promotions précises', async () => {
+      const deuxMilleVingtHuit = await compte(2028);
+      const deuxMilleVingtSix = await compte(2026);
+      const { id, optionIds } = await ouvrir({
+        cibles: ['PROMOTION'],
+        promotions: [2027, 2028],
+      });
+
+      await voter(id, etudiant, [optionIds[0]]).expect(201);
+      await voter(id, deuxMilleVingtHuit, [optionIds[0]]).expect(201);
+      await voter(id, deuxMilleVingtSix, [optionIds[0]]).expect(403);
+    });
+
+    it('réserve le vote aux alumni, par rapport au mandat actif', async () => {
+      const ancien = await compte(2025);
+      const { id, optionIds } = await ouvrir({ cibles: ['ALUMNI'] });
+
+      await voter(id, ancien, [optionIds[0]]).expect(201);
+      // La promotion du mandat en cours n'est pas encore alumni.
+      await voter(id, etudiant, [optionIds[0]]).expect(403);
+    });
+
+    it('réserve le vote aux externes', async () => {
+      const { id, optionIds } = await ouvrir({ cibles: ['EXTERNE'] });
+
+      await voter(id, externe, [optionIds[0]]).expect(201);
+      await voter(id, etudiant, [optionIds[0]]).expect(403);
+    });
+
+    it('permet de modifier le public d’un sondage', async () => {
+      const { id } = (await creer().expect(201)).body as { id: string };
+
+      await request(app.getHttpServer())
+        .patch(`${SONDAGES}/${id}`)
+        .set(admin.entetes)
+        .send({ cibles: ['PROMOTION'], promotions: [2029] })
+        .expect(200);
+
+      const corps = (await consulter(id, admin).expect(200)).body as {
+        cibles: string[];
+        promotions: number[];
+      };
+      expect(corps.cibles).toEqual(['PROMOTION']);
+      expect(corps.promotions).toEqual([2029]);
+    });
+
+    describe('annonce de l’ouverture', () => {
+      it('ne prévient que les personnes visées', async () => {
+        const finissant = await compte(2027, true);
+        const autreFinissant = await compte(2027, true);
+        await compte(2027); // étudiant non finissant
+        await compte(2025); // alumni
+        await compte(null); // externe
+
+        await ouvrir({ cibles: ['FINISSANT'] });
+
+        expect((await prevenus()).sort((a, b) => a.localeCompare(b))).toEqual(
+          [finissant.user.id, autreFinissant.user.id].sort((a, b) =>
+            a.localeCompare(b),
+          ),
+        );
+      });
+
+      it('prévient les promotions listées, les alumni et les externes qui le sont', async () => {
+        const dixHuit = await compte(2028);
+        const ancien = await compte(2025);
+        const dehors = await compte(null);
+        await compte(2029);
+
+        await ouvrir({
+          cibles: ['PROMOTION', 'ALUMNI', 'EXTERNE'],
+          promotions: [2028],
+        });
+
+        const ids = await prevenus();
+        expect(ids).toEqual(
+          expect.arrayContaining([
+            dixHuit.user.id,
+            ancien.user.id,
+            dehors.user.id,
+          ]),
+        );
+        // `externe` (visiteur de la mise en place) est lui aussi externe ;
+        // l'étudiant 2027 et la promotion 2029 ne sont pas visés.
+        expect(ids).not.toContain(etudiant.user.id);
+        expect(ids).toContain(externe.user.id);
+      });
+
+      it('prévient tout le monde quand le sondage est ouvert à tous', async () => {
+        await ouvrir({ cibles: ['TOUS'] });
+
+        expect((await prevenus()).sort((a, b) => a.localeCompare(b))).toEqual(
+          [admin.user.id, etudiant.user.id, externe.user.id].sort((a, b) =>
+            a.localeCompare(b),
+          ),
+        );
+      });
+
+      it('écarte les comptes désactivés et les adresses non confirmées', async () => {
+        const inactif = await creerCompteAuthentifie(app, {
+          promotion: 2027,
+          isActive: false,
+        });
+        const nonConfirme = await creerCompteAuthentifie(app, {
+          promotion: 2027,
+          emailVerifie: false,
+        });
+
+        await ouvrir({ cibles: ['CAMPUS'] });
+
+        const ids = await prevenus();
+        expect(ids).toContain(etudiant.user.id);
+        expect(ids).not.toContain(inactif.user.id);
+        expect(ids).not.toContain(nonConfirme.user.id);
+      });
+
+      it('ne prévient personne pour des alumni sans mandat actif, sans refuser l’ouverture', async () => {
+        await generations
+          .createQueryBuilder()
+          .update()
+          .set({ isActive: false })
+          .execute();
+        await compte(2020);
+
+        const { id } = await ouvrir({ cibles: ['ALUMNI'] });
+
+        expect(await prevenus()).toEqual([]);
+        const corps = (await consulter(id, admin).expect(200)).body as {
+          statut: string;
+        };
+        expect(corps.statut).toBe('ACTIF');
+      });
     });
   });
 });
