@@ -8,6 +8,7 @@ import { AppService } from './app.service';
 import { RateLimitGuard } from './common/guards/rate-limit.guard';
 import databaseConfig from './config/database.config';
 import { validateEnv } from './config/env.validation';
+import { AccueilModule } from './modules/accueil/accueil.module';
 import { ActiviteModule } from './modules/activite/activite.module';
 import { AnnuaireModule } from './modules/annuaire/annuaire.module';
 import { ArticleModule } from './modules/article/article.module';
@@ -82,6 +83,7 @@ import { JustificatifModule } from './modules/justificatif/justificatif.module';
     SponsorModule,
     // M5 — Actualités
     ArticleModule,
+    AccueilModule,
     // M6 — Sondages
     SondageModule,
     // M7 — Notifications
