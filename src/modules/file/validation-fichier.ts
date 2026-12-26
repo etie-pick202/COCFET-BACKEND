@@ -60,6 +60,15 @@ export const USAGES = {
     roles: [Role.ADMIN],
     mimesAutorises: null,
   },
+  /** Photo du carrousel de la page d'accueil. */
+  accueil: {
+    prefixe: 'accueil',
+    proprietaire: false,
+    tailleMax: 5 * 1024 * 1024,
+    types: ['image'],
+    roles: [Role.ADMIN],
+    mimesAutorises: null,
+  },
   /**
    * Vidéo d'une actualité : couverture (le montage récapitulatif d'un
    * événement) ou média du corps de l'article.

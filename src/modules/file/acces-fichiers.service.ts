@@ -13,6 +13,7 @@ import { appartientA, estDansDossier } from './propriete-fichier';
  * visiteur non connecté voyait des pages sans images.
  */
 export const DOSSIERS_PUBLICS = [
+  'accueil',
   'articles',
   'videos',
   'evenements',

@@ -26,6 +26,7 @@ describe('AccesFichiers', () => {
 
     await expect(acces.peutLire('logos/mandat.png')).resolves.toBe(true);
     await expect(acces.peutLire('evenements/a.png')).resolves.toBe(true);
+    await expect(acces.peutLire('accueil/a.png')).resolves.toBe(true);
   });
 
   it('ferme tout le reste aux visiteurs non connectés', async () => {
