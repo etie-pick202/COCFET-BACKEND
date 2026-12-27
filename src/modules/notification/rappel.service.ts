@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThanOrEqual, Repository } from 'typeorm';
+import { StatutEvenement } from '../evenement/entities/evenement.entity';
 import { CanalRappel, Rappel } from './entities/rappel.entity';
 import { TypeNotification } from './entities/notification.entity';
 import { NotificationService } from './notification.service';
@@ -53,6 +54,10 @@ export class RappelService {
     );
 
     for (const rappel of dus) {
+      // « Votre événement approche » n'a plus lieu d'être.
+      if (rappel.evenement.statut === StatutEvenement.ANNULE) {
+        continue;
+      }
       await this.notificationService.notifier({
         destinataire: rappel.user,
         type: TypeNotification.RAPPEL,
