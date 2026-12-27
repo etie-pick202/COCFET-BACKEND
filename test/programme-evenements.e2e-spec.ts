@@ -103,6 +103,82 @@ describe('Programme des événements (e2e)', () => {
     await app.close();
   });
 
+  describe('date encore incomplète', () => {
+    const jour = (surcharge: object = {}) =>
+      ligne({ precisionDate: 'JOUR', ...surcharge });
+
+    it('annonce un jour sans heure, billetterie fermée d’office', async () => {
+      const [e] = await publies(jour({ dateDebut: '2090-02-20T07:00:00Z' }));
+
+      expect(e.precisionDate).toBe('JOUR');
+      expect(e.billetterieOuverte).toBe(false);
+      expect(new Date(e.dateDebut).toISOString()).toBe(
+        '2090-02-20T22:59:00.000Z',
+      );
+    });
+
+    it('annonce un mois sans donner de jour', async () => {
+      await publies(
+        ligne({ precisionDate: 'MOIS', dateDebut: '2090-04-03T07:00:00Z' }),
+      );
+
+      const [recue] = await notificationsDe(alice);
+      expect(recue.message).toContain('en avril 2090');
+    });
+
+    it('exige une heure avant d’ouvrir la billetterie', async () => {
+      const r = await poster('', jour({ billetterieOuverte: true })).expect(
+        400,
+      );
+      expect(message(r.body)).toContain('Fixez d’abord');
+
+      const [e] = await publies(jour());
+      await poster(`/${e.id}/billetterie/ouvrir`).expect(400);
+
+      await request(app.getHttpServer())
+        .patch(`${EVENEMENTS}/${e.id}`)
+        .set(admin.entetes)
+        .send({ precisionDate: 'HEURE', dateDebut: dans(30) })
+        .expect(200);
+      await poster(`/${e.id}/billetterie/ouvrir`).expect(201);
+    });
+
+    it('ne retire pas son heure à un événement ouvert ou déjà rempli', async () => {
+      const [e] = await publies(ligne());
+      const retirer = () =>
+        request(app.getHttpServer())
+          .patch(`${EVENEMENTS}/${e.id}`)
+          .set(admin.entetes)
+          .send({ precisionDate: 'JOUR' });
+
+      expect(message((await retirer().expect(400)).body)).toContain('Fermez');
+      await evenements.update(e.id, {
+        billetterieOuverte: false,
+        inscriptionsActuelles: 2,
+      });
+      expect(message((await retirer().expect(400)).body)).toContain('inscrits');
+    });
+
+    it('retire la date de fin quand on l’efface, la garde sinon', async () => {
+      const [e] = await publies(
+        ligne({ dateDebut: dans(30), dateFin: dans(33) }),
+      );
+      const modifier = async (corps: object) => {
+        const r = await request(app.getHttpServer())
+          .patch(`${EVENEMENTS}/${e.id}`)
+          .set(admin.entetes)
+          .send(corps)
+          .expect(200);
+        return (r.body as Evenement).dateFin;
+      };
+
+      await expect(modifier({ titre: 'Semaine du gala' })).resolves.toBe(
+        new Date(e.dateFin!).toISOString(),
+      );
+      await expect(modifier({ dateFin: null })).resolves.toBeNull();
+    });
+  });
+
   describe('saisie groupée', () => {
     it('publie toute l’année avec une seule notification par personne', async () => {
       const crees = await publies(
