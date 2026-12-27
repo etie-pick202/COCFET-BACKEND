@@ -24,7 +24,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { PaginationDto } from '../../../common/pagination';
+import { FiltrePublicDto } from '../../../common/pagination';
 import {
   CibleSondage,
   StatutSondage,
@@ -262,7 +262,7 @@ export class VoterDto {
   optionIds: string[];
 }
 
-export class FiltreSondageDto extends PaginationDto {
+export class FiltreSondageDto extends FiltrePublicDto {
   @ApiPropertyOptional({
     enum: StatutSondage,
     description:

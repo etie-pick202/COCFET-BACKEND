@@ -12,6 +12,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 const MEDIAS = '/api/v1/accueil/medias';
@@ -118,6 +119,7 @@ describe('Carrousel de l’accueil (e2e)', () => {
   });
 
   it('retire un média', async () => {
+    await habiliter(app, admin);
     const { id } = await ajouter('A');
     await request(app.getHttpServer())
       .delete(`${MEDIAS}/${id}`)

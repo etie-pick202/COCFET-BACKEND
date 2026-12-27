@@ -18,6 +18,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 const EVENEMENTS = '/api/v1/evenements';
@@ -212,12 +213,51 @@ describe('Programme des événements (e2e)', () => {
 
     it('n’enregistre rien si une seule ligne est refusée, et la désigne', async () => {
       const r = await poster('/programme', {
-        evenements: [ligne(), ligne({ titre: 'Rentrée', dateDebut: dans(-5) })],
+        evenements: [ligne(), ligne({ titre: 'Rentrée', dateFin: dans(-5) })],
         publier: true,
       }).expect(400);
 
       expect(message(r.body)).toContain('ligne 2 (« Rentrée »)');
       await expect(evenements.count()).resolves.toBe(0);
+    });
+
+    it('ajoute les oubliés du passé sans les annoncer', async () => {
+      await habiliter(app, admin);
+      await publies(
+        ligne({ titre: 'Match Bleu', dateDebut: dans(-30) }),
+        ligne({ titre: 'Noël', dateDebut: dans(-15) }),
+      );
+      await expect(notifications.count()).resolves.toBe(0);
+
+      await publies(
+        ligne({ titre: 'Rentrée', dateDebut: dans(-60) }),
+        ligne({ titre: 'Gala' }),
+      );
+      const recues = await notificationsDe(alice);
+      expect(recues).toHaveLength(1);
+      expect(recues[0].titre).toContain('1 événement');
+      expect(recues[0].message).toContain('Gala');
+      expect(recues[0].message).not.toContain('Rentrée');
+
+      const visibles = await request(app.getHttpServer())
+        .get(EVENEMENTS)
+        .expect(200);
+      expect((visibles.body as { donnees: unknown[] }).donnees).toHaveLength(4);
+    });
+
+    it('montre au bureau la même chose qu’au public, sur demande', async () => {
+      await poster('', ligne()).expect(201);
+      const lire = async (query: object) => {
+        const r = await request(app.getHttpServer())
+          .get(EVENEMENTS)
+          .query(query)
+          .set(admin.entetes)
+          .expect(200);
+        return (r.body as { donnees: unknown[] }).donnees;
+      };
+
+      await expect(lire({})).resolves.toHaveLength(1);
+      await expect(lire({ vuePublique: true })).resolves.toHaveLength(0);
     });
 
     it('refuse la saisie groupée à un étudiant', async () => {

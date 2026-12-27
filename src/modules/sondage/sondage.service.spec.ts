@@ -738,11 +738,21 @@ describe('SondageService', () => {
       );
     });
 
-    it('refuse de supprimer un sondage qui compte des votes', async () => {
+    it('refuse de supprimer un sondage voté et pas encore clos', async () => {
       await expect(service.supprimer('un-id')).rejects.toThrow(
-        'clôturez-le plutôt que de le supprimer',
+        'clôturez-le avant de le supprimer',
       );
       expect(sondages.delete).not.toHaveBeenCalled();
+    });
+
+    it('supprime un sondage clos, même voté', async () => {
+      sondages.findOne.mockResolvedValue(
+        sondage({ statut: StatutSondage.CLOS, totalVotes: 12 }),
+      );
+
+      await service.supprimer('un-id');
+
+      expect(sondages.delete).toHaveBeenCalledWith('un-id');
     });
 
     it('supprime un sondage sans vote', async () => {

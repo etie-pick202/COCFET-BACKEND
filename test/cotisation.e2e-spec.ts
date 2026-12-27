@@ -18,6 +18,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 const COTISATIONS = '/api/v1/cotisations';
@@ -573,6 +574,7 @@ describe('Cotisations (e2e)', () => {
 
   describe('suppression', () => {
     it('refuse de supprimer une cotisation ouverte', async () => {
+      await habiliter(app, tresoriere);
       // Effacer emporterait les versements reconnus, et l'argent encaissé
       // n'aurait plus de contrepartie.
       const id = idDe(await creer().expect(201));
@@ -585,6 +587,7 @@ describe('Cotisations (e2e)', () => {
     });
 
     it('supprime un brouillon', async () => {
+      await habiliter(app, tresoriere);
       const id = idDe(await creer().expect(201));
 
       await request(app.getHttpServer())

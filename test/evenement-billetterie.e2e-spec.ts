@@ -28,6 +28,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 const EVENEMENTS = '/api/v1/evenements';
@@ -745,7 +746,8 @@ describe('Événements et billetterie (e2e)', () => {
       await expect(notifications.count()).resolves.toBe(apresPremiere);
     });
 
-    it('refuse de publier un événement déjà passé', async () => {
+    it('publie un événement déjà passé sans prévenir personne', async () => {
+      await habiliter(app, admin);
       const reponse = await creerEvenement().expect(201);
       const id = (reponse.body as { id: string }).id;
       await evenements.update(id, {
@@ -755,7 +757,10 @@ describe('Événements et billetterie (e2e)', () => {
       await request(app.getHttpServer())
         .post(`${EVENEMENTS}/${id}/publier`)
         .set(admin.entetes)
-        .expect(400);
+        .expect(201);
+      await expect(notifications.count()).resolves.toBe(0);
+      // Il s'affiche, mais on ne s'y inscrit plus.
+      await sInscrire(id, finissant).expect(400);
     });
 
     it('refuse la suppression dès qu’un billet existe', async () => {
@@ -769,6 +774,7 @@ describe('Événements et billetterie (e2e)', () => {
     });
 
     it('autorise la suppression d’un événement sans inscription', async () => {
+      await habiliter(app, admin);
       const reponse = await creerEvenement().expect(201);
 
       await request(app.getHttpServer())

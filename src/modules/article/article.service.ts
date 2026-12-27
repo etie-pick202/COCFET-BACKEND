@@ -69,7 +69,8 @@ export class ArticleService {
     filtre: FiltreArticleDto,
     demandeur?: { role: Role },
   ): Promise<ResultatPagine<Article>> {
-    const administrateur = estAdministrateur(demandeur?.role);
+    const administrateur =
+      estAdministrateur(demandeur?.role) && !filtre.vuePublique;
     const tri = triAutorise(filtre.tri, TRIS_AUTORISES, 'publishedAt');
 
     const requete = this.articles

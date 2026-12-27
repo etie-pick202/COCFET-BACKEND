@@ -99,4 +99,12 @@ export class PosteBureau extends BaseEntity {
       'droits, placer les membres et changer de mandat.',
   })
   gereAcces: boolean;
+
+  /** Poste qui peut supprimer, et saisir un événement déjà passé. */
+  @Column({ name: 'actions_sensibles', default: false })
+  @ApiProperty({
+    description:
+      'Autorise à supprimer des contenus et à ajouter un événement passé.',
+  })
+  actionsSensibles: boolean;
 }

@@ -35,6 +35,7 @@ import {
 } from '../../common/swagger';
 import { AuthOptionnelle } from '../auth/decorators/auth-optionnelle.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ReserveAuxActionsSensibles } from '../bureau/decorators/privilege.decorator';
 import { User } from '../user/entities/user.entity';
 import { UserService } from '../user/user.service';
 import {
@@ -125,8 +126,11 @@ export class EvenementController {
       'Créé en brouillon : rien n’est visible ni notifié avant publication.',
   })
   @ApiCreatedResponse({ description: 'L’événement créé.', type: Evenement })
-  creer(@Body() dto: CreerEvenementDto): Promise<Evenement> {
-    return this.evenementService.creer(dto);
+  creer(
+    @Body() dto: CreerEvenementDto,
+    @Req() requete: Requete,
+  ): Promise<Evenement> {
+    return this.evenementService.creer(dto, requete.user!);
   }
 
   @ApiBearerAuth()
@@ -139,8 +143,11 @@ export class EvenementController {
       'Publié d’emblée, le programme n’envoie qu’une seule notification.',
   })
   @ApiCreatedResponse({ description: 'Les événements.', type: [Evenement] })
-  creerProgramme(@Body() dto: CreerProgrammeDto): Promise<Evenement[]> {
-    return this.evenementService.creerProgramme(dto);
+  creerProgramme(
+    @Body() dto: CreerProgrammeDto,
+    @Req() requete: Requete,
+  ): Promise<Evenement[]> {
+    return this.evenementService.creerProgramme(dto, requete.user!);
   }
 
   @ApiBearerAuth()
@@ -151,8 +158,11 @@ export class EvenementController {
     description: 'Tout ou rien, avec une seule notification.',
   })
   @ApiCreatedResponse({ description: 'Les événements.', type: [Evenement] })
-  publierLot(@Body() dto: PublierLotDto): Promise<Evenement[]> {
-    return this.evenementService.publierLot(dto.ids);
+  publierLot(
+    @Body() dto: PublierLotDto,
+    @Req() requete: Requete,
+  ): Promise<Evenement[]> {
+    return this.evenementService.publierLot(dto.ids, requete.user!);
   }
 
   @ApiBearerAuth()
@@ -232,8 +242,9 @@ export class EvenementController {
   mettreAJour(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: MettreAJourEvenementDto,
+    @Req() requete: Requete,
   ): Promise<Evenement> {
-    return this.evenementService.mettreAJour(id, dto);
+    return this.evenementService.mettreAJour(id, dto, requete.user!);
   }
 
   @ApiBearerAuth()
@@ -244,15 +255,19 @@ export class EvenementController {
     description:
       'Rend l’événement visible et notifie la plateforme. Republier un ' +
       'événement déjà publié ne renotifie personne : une correction de faute ' +
-      'de frappe ne doit pas alerter toute la promotion.',
+      'de frappe ne doit pas alerter toute la promotion. Un événement déjà ' +
+      'passé s’ajoute au programme sans prévenir personne.',
   })
   @ApiOkResponse({ description: 'L’événement publié.', type: Evenement })
   @ApiNotFoundResponse({
     description: 'Événement inconnu.',
     type: ReponseErreurDto,
   })
-  publier(@Param('id', ParseUUIDPipe) id: string): Promise<Evenement> {
-    return this.evenementService.publier(id);
+  publier(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() requete: Requete,
+  ): Promise<Evenement> {
+    return this.evenementService.publier(id, requete.user!);
   }
 
   @ApiBearerAuth()
@@ -270,6 +285,7 @@ export class EvenementController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
