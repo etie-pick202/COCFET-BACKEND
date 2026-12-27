@@ -38,10 +38,14 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { User } from '../user/entities/user.entity';
 import { UserService } from '../user/user.service';
 import {
+  AnnulerEvenementDto,
   CreerEvenementDto,
+  CreerProgrammeDto,
   EvenementAvecTarif,
   FiltreEvenementDto,
   MettreAJourEvenementDto,
+  OuvrirBilletterieDto,
+  PublierLotDto,
 } from './dto/evenement.dto';
 import { Evenement } from './entities/evenement.entity';
 import { EvenementService } from './evenement.service';
@@ -65,7 +69,7 @@ export class EvenementController {
     summary: 'Lister les événements',
     description:
       'Ouvert à tous. Un visiteur non connecté ne voit que les événements ' +
-      'publiés ; seul un administrateur peut demander les brouillons et les ' +
+      'publiés ou annulés ; seul un administrateur voit les brouillons et les ' +
       'archives.',
   })
   @ApiReponsePaginee(Evenement, 'Page d’événements.')
@@ -123,6 +127,92 @@ export class EvenementController {
   @ApiCreatedResponse({ description: 'L’événement créé.', type: Evenement })
   creer(@Body() dto: CreerEvenementDto): Promise<Evenement> {
     return this.evenementService.creer(dto);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN)
+  @Post('programme')
+  @ApiOperation({
+    summary: 'Enregistrer plusieurs événements d’un coup',
+    description:
+      'Tout ou rien : si une ligne est refusée, aucune n’est enregistrée. ' +
+      'Publié d’emblée, le programme n’envoie qu’une seule notification.',
+  })
+  @ApiCreatedResponse({ description: 'Les événements.', type: [Evenement] })
+  creerProgramme(@Body() dto: CreerProgrammeDto): Promise<Evenement[]> {
+    return this.evenementService.creerProgramme(dto);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN)
+  @Post('publier-lot')
+  @ApiOperation({
+    summary: 'Publier plusieurs brouillons d’un coup',
+    description: 'Tout ou rien, avec une seule notification.',
+  })
+  @ApiCreatedResponse({ description: 'Les événements.', type: [Evenement] })
+  publierLot(@Body() dto: PublierLotDto): Promise<Evenement[]> {
+    return this.evenementService.publierLot(dto.ids);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN)
+  @Post(':id/billetterie/ouvrir')
+  @ApiOperation({
+    summary: 'Ouvrir la billetterie',
+    description:
+      'Les inscriptions deviennent possibles. Si l’événement est publié, la ' +
+      'plateforme est prévenue, sauf demande contraire.',
+  })
+  @ApiCreatedResponse({ description: 'L’événement.', type: Evenement })
+  ouvrirBilletterie(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: OuvrirBilletterieDto,
+  ): Promise<Evenement> {
+    return this.evenementService.ouvrirBilletterie(id, dto.prevenir ?? true);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN)
+  @Post(':id/billetterie/fermer')
+  @ApiOperation({
+    summary: 'Fermer la billetterie',
+    description: 'Les billets déjà pris restent valables.',
+  })
+  @ApiCreatedResponse({ description: 'L’événement.', type: Evenement })
+  fermerBilletterie(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<Evenement> {
+    return this.evenementService.fermerBilletterie(id);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN)
+  @Post(':id/annuler')
+  @ApiOperation({
+    summary: 'Annuler un événement',
+    description:
+      'Il reste affiché comme annulé, les inscriptions se ferment et les ' +
+      'inscrits sont prévenus. Aucun remboursement automatique.',
+  })
+  @ApiCreatedResponse({ description: 'L’événement annulé.', type: Evenement })
+  annuler(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AnnulerEvenementDto,
+  ): Promise<Evenement> {
+    return this.evenementService.annuler(id, dto.motif);
+  }
+
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN)
+  @Post(':id/retablir')
+  @ApiOperation({
+    summary: 'Rétablir un événement annulé',
+    description: 'Il redevient publié, et les inscrits sont prévenus.',
+  })
+  @ApiCreatedResponse({ description: 'L’événement rétabli.', type: Evenement })
+  retablir(@Param('id', ParseUUIDPipe) id: string): Promise<Evenement> {
+    return this.evenementService.retablir(id);
   }
 
   @ApiBearerAuth()

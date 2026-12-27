@@ -1476,6 +1476,7 @@ export class BilletterieService {
 
     if (
       evenement.statut === StatutEvenement.ARCHIVE ||
+      evenement.statut === StatutEvenement.ANNULE ||
       fin.getTime() <= Date.now() ||
       (await this.aUneAutreInscriptionActive(inscription))
     ) {
@@ -1798,6 +1799,9 @@ export class BilletterieService {
   // ──────────────────────────────  Interne  ─────────────────────────────
 
   private verifierOuvert(evenement: Evenement): void {
+    if (evenement.statut === StatutEvenement.ANNULE) {
+      throw new BadRequestException('Cet événement est annulé.');
+    }
     if (evenement.statut !== StatutEvenement.PUBLIE) {
       throw new BadRequestException(
         'Les inscriptions ne sont pas ouvertes pour cet événement.',
@@ -1811,6 +1815,11 @@ export class BilletterieService {
       // viderait la notion d'invitation de son sens.
       throw new BadRequestException(
         'Cet événement est sur invitation : rapprochez-vous du bureau.',
+      );
+    }
+    if (!evenement.billetterieOuverte) {
+      throw new BadRequestException(
+        'Les inscriptions à cet événement ne sont pas encore ouvertes.',
       );
     }
   }
