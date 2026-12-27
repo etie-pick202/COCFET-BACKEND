@@ -23,6 +23,8 @@ export enum TypeEvenement {
 export enum StatutEvenement {
   BROUILLON = 'BROUILLON',
   PUBLIE = 'PUBLIE',
+  /** N'aura pas lieu, mais reste affiché : le public doit l'apprendre. */
+  ANNULE = 'ANNULE',
   ARCHIVE = 'ARCHIVE',
 }
 
@@ -95,6 +97,33 @@ export class Evenement extends BaseEntity {
   })
   @ApiProperty({ enum: StatutEvenement })
   statut: StatutEvenement;
+
+  /**
+   * Peut-on s'inscrire dès maintenant ?
+   *
+   * Distinct de la publication : le bureau annonce le programme de l'année
+   * bien avant d'avoir arrêté tarifs et places. Fermée, l'événement est
+   * visible, mais personne ne s'inscrit ; les billets déjà pris restent bons.
+   */
+  @Column({ name: 'billetterie_ouverte', default: true })
+  @ApiProperty({
+    description:
+      'Faux : l’événement est annoncé, mais on ne peut pas encore s’y inscrire.',
+  })
+  billetterieOuverte: boolean;
+
+  @Column({
+    name: 'motif_annulation',
+    type: 'varchar',
+    length: 300,
+    nullable: true,
+  })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Affiché au public quand l’événement est annulé.',
+  })
+  motifAnnulation: string | null;
 
   /**
    * Ce qui est exigé à l'entrée.
