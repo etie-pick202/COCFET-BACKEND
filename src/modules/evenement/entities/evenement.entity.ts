@@ -13,6 +13,7 @@ import { Produit } from '../../boutique/entities/produit.entity';
 import { Generation } from '../../generation/entities/generation.entity';
 import { Sponsor } from '../../sponsor/entities/sponsor.entity';
 import type { OptionEvenement } from '../options';
+import { PrecisionDate } from '../precision-date';
 
 export enum TypeEvenement {
   GRATUIT = 'GRATUIT',
@@ -59,6 +60,21 @@ export class Evenement extends BaseEntity {
   @Column({ name: 'date_fin', type: 'timestamptz', nullable: true })
   @ApiProperty({ nullable: true, format: 'date-time' })
   dateFin: Date | null;
+
+  /** Voir `precision-date.ts` : ce qui n'est pas décidé ne s'affiche pas. */
+  @Column({
+    name: 'precision_date',
+    type: 'enum',
+    enum: PrecisionDate,
+    default: PrecisionDate.HEURE,
+  })
+  @ApiProperty({
+    enum: PrecisionDate,
+    description:
+      'HEURE : date et heure fixées. JOUR : l’heure reste à préciser. ' +
+      'MOIS : le jour aussi.',
+  })
+  precisionDate: PrecisionDate;
 
   @Column()
   @ApiProperty()
