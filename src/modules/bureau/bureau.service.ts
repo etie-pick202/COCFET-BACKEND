@@ -25,7 +25,13 @@ import {
 } from './dto/bureau.dto';
 import { MembreBureau } from './entities/membre-bureau.entity';
 import { PosteBureau } from './entities/poste-bureau.entity';
-import { AUCUN_PRIVILEGE, PrivilegesMembre } from './privileges';
+import {
+  AUCUN_PRIVILEGE,
+  detient,
+  Privilege,
+  PrivilegesMembre,
+  TOUS_LES_PRIVILEGES,
+} from './privileges';
 import { TypeNotification } from '../notification/entities/notification.entity';
 import { PreferenceEmailService } from '../notification/preference-email.service';
 
@@ -320,9 +326,28 @@ export class BureauService {
         transfereBillets:
           cumul.transfereBillets || membre.poste.transfereBillets,
         gereAcces: cumul.gereAcces || membre.poste.gereAcces,
+        actionsSensibles:
+          cumul.actionsSensibles || membre.poste.actionsSensibles,
       }),
       { ...AUCUN_PRIVILEGE },
     );
+  }
+
+  /** Les mêmes, en tenant compte du `SUPER_ADMIN`, que rien n'arrête. */
+  async droitsDe(demandeur: {
+    id: string;
+    role: Role;
+  }): Promise<PrivilegesMembre> {
+    return demandeur.role === Role.SUPER_ADMIN
+      ? TOUS_LES_PRIVILEGES
+      : this.privilegesDe(demandeur.id);
+  }
+
+  async autorise(
+    demandeur: { id: string; role: Role },
+    privilege: Privilege,
+  ): Promise<boolean> {
+    return detient(await this.droitsDe(demandeur), privilege);
   }
 
   /**

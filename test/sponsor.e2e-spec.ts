@@ -17,6 +17,7 @@ import {
   creerCompteAuthentifie,
   purgerUtilisateurs,
   relireAvecEmpreintes,
+  habiliter,
 } from './utils/authentification';
 
 /**
@@ -468,6 +469,7 @@ describe('Sponsors (e2e)', () => {
     });
 
     it('supprime la fiche et le compte de connexion associé', async () => {
+      await habiliter(app, admin);
       // Laisser le compte derrière créerait un utilisateur au rôle SPONSOR
       // sans partenaire associé, capable de se connecter sans raison visible.
       const reponse = await inviter().expect(201);
@@ -517,6 +519,7 @@ describe('Sponsors (e2e)', () => {
     });
 
     it('refuse de supprimer un palier encore utilisé', async () => {
+      await habiliter(app, admin);
       // La relation étant en SET NULL, la suppression retirerait
       // silencieusement les droits d'annuaire du partenaire.
       const cree = await request(app.getHttpServer())
@@ -535,6 +538,7 @@ describe('Sponsors (e2e)', () => {
     });
 
     it('supprime un palier libre de tout partenaire', async () => {
+      await habiliter(app, admin);
       const cree = await request(app.getHttpServer())
         .post(PALIERS)
         .set(admin.entetes)

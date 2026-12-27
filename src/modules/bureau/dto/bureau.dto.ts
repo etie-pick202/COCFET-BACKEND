@@ -12,6 +12,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { MembreBureau } from '../entities/membre-bureau.entity';
+import type { PrivilegesMembre } from '../privileges';
 
 export class CreerPosteDto {
   @ApiProperty({ example: 'Président' })
@@ -101,6 +102,15 @@ export class CreerPosteDto {
   @IsBoolean()
   @IsOptional()
   gereAcces?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Le titulaire peut supprimer des contenus (événements, sondages, ' +
+      'actualités, produits, sponsors…) et ajouter un événement déjà passé.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  actionsSensibles?: boolean;
 }
 
 export class MettreAJourPosteDto extends PartialType(CreerPosteDto) {}
@@ -158,6 +168,24 @@ export class MaPresentationDto {
   @MaxLength(PRESENTATION_MAX)
   @ValidateIf((_, valeur) => valeur !== null)
   presentation: string | null;
+}
+
+/** Ce que la personne connectée peut faire, au-delà de son rôle. */
+export class MesDroits implements PrivilegesMembre {
+  @ApiProperty()
+  accedeTresorerie: boolean;
+
+  @ApiProperty()
+  autoriseRetrait: boolean;
+
+  @ApiProperty()
+  transfereBillets: boolean;
+
+  @ApiProperty()
+  gereAcces: boolean;
+
+  @ApiProperty()
+  actionsSensibles: boolean;
 }
 
 export class DesignerLogoDto {

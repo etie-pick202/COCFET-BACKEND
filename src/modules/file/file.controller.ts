@@ -41,6 +41,7 @@ import {
 import { AuthOptionnelle } from '../auth/decorators/auth-optionnelle.decorator';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ReserveAuxActionsSensibles } from '../bureau/decorators/privilege.decorator';
 import { AccesFichiers } from './acces-fichiers.service';
 import { StockageLocal } from './adaptateurs/stockage-local';
 import { FichierTeleverseDto, UrlSigneeDto } from './dto/fichier.dto';
@@ -360,6 +361,7 @@ export class FileController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   // La cle passe en parametre de requete plutot qu'en segment d'URL : elle
   // contient une barre oblique, qu'un segment de chemin decouperait.
   @Delete()

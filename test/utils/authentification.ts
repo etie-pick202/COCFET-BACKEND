@@ -177,3 +177,18 @@ export async function purgerUtilisateurs(app: INestApplication): Promise<void> {
   const users = app.get<Repository<User>>(getRepositoryToken(User));
   await users.createQueryBuilder().delete().execute();
 }
+
+/**
+ * Donne tous les droits à un compte de test, suppressions comprises.
+ *
+ * Le rôle est relu en base à chaque requête : le jeton déjà émis suffit. Les
+ * règles par poste, elles, sont vérifiées dans `actions-sensibles`.
+ */
+export async function habiliter(
+  app: INestApplication,
+  compte: CompteDeTest,
+): Promise<void> {
+  await app
+    .get<Repository<User>>(getRepositoryToken(User))
+    .update(compte.user.id, { role: Role.SUPER_ADMIN });
+}

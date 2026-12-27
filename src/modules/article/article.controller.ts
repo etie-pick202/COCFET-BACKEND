@@ -40,6 +40,7 @@ import {
 import { AuthOptionnelle } from '../auth/decorators/auth-optionnelle.decorator';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ReserveAuxActionsSensibles } from '../bureau/decorators/privilege.decorator';
 import { ArticleService } from './article.service';
 import { ArticleExpose, exposerArticle } from './article-expose';
 import { CommentaireExpose, CommentaireService } from './commentaire.service';
@@ -275,7 +276,7 @@ export class ArticleController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Supprimer un commentaire',
-    description: 'Son auteur, ou l’administration.',
+    description: 'Son auteur, ou un poste habilité à supprimer.',
   })
   @ApiNoContentResponse({ description: 'Commentaire supprimé.' })
   supprimerCommentaire(
@@ -408,6 +409,7 @@ export class ArticleController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({

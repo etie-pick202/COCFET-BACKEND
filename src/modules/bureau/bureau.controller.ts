@@ -41,6 +41,7 @@ import {
   CreerPosteDto,
   MaPlaceAuBureau,
   MaPresentationDto,
+  MesDroits,
   MembreExpose,
   MettreAJourMembreDto,
   MettreAJourPosteDto,
@@ -90,6 +91,19 @@ export class BureauController {
   @ApiOkResponse({ type: [MaPlaceAuBureau] })
   mesPlaces(@Req() requete: RequeteAuthentifiee): Promise<MaPlaceAuBureau[]> {
     return this.bureauService.mesPlaces(requete.user.id);
+  }
+
+  @ApiBearerAuth()
+  @Get('mes-droits')
+  @ApiOperation({
+    summary: 'Ce que mon poste m’autorise',
+    description:
+      'Sert à ne pas proposer un bouton qui serait refusé. Le contrôle, lui, ' +
+      'se fait à chaque route.',
+  })
+  @ApiOkResponse({ type: MesDroits })
+  mesDroits(@Req() requete: RequeteAuthentifiee): Promise<MesDroits> {
+    return this.bureauService.droitsDe(requete.user);
   }
 
   @ApiBearerAuth()

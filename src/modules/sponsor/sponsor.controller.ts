@@ -33,6 +33,7 @@ import {
 } from '../../common/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ReserveAuxActionsSensibles } from '../bureau/decorators/privilege.decorator';
 import {
   ChangerPalierDto,
   CreerPalierDto,
@@ -117,6 +118,7 @@ export class SponsorController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete('paliers/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -292,6 +294,7 @@ export class SponsorController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
