@@ -9,6 +9,9 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import { Role, estAdministrateur } from '../../common/enums/role.enum';
+import { BureauService } from '../bureau/bureau.service';
+import { MESSAGES_REFUS } from '../bureau/guards/privilege.guard';
+import { Privilege } from '../bureau/privileges';
 import {
   paginer,
   PaginationDto,
@@ -48,6 +51,7 @@ export class CommentaireService {
     private readonly commentaires: Repository<CommentaireArticle>,
     @InjectRepository(Article)
     private readonly articles: Repository<Article>,
+    private readonly bureau: BureauService,
   ) {}
 
   async lister(
@@ -119,10 +123,12 @@ export class CommentaireService {
 
     if (
       commentaire.auteur.id !== demandeur.id &&
-      !estAdministrateur(demandeur.role)
+      !(await this.bureau.autorise(demandeur, Privilege.ACTIONS_SENSIBLES))
     ) {
       throw new ForbiddenException(
-        'Vous ne pouvez supprimer que vos propres commentaires.',
+        estAdministrateur(demandeur.role)
+          ? `${MESSAGES_REFUS[Privilege.ACTIONS_SENSIBLES]} Vous pouvez masquer ce commentaire.`
+          : 'Vous ne pouvez supprimer que vos propres commentaires.',
       );
     }
 

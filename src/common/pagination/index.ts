@@ -1,3 +1,4 @@
+export { FiltrePublicDto } from './filtre-public.dto';
 export {
   LIMITE_MAXIMALE,
   LIMITE_PAR_DEFAUT,

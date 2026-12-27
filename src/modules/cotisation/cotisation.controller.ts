@@ -328,7 +328,7 @@ export class CotisationController {
     return this.cotisationService.clore(id);
   }
 
-  @ExigePrivilege(Privilege.TRESORERIE)
+  @ExigePrivilege(Privilege.TRESORERIE, Privilege.ACTIONS_SENSIBLES)
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({

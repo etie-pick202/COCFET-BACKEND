@@ -77,7 +77,8 @@ export class SondageService {
     filtre: FiltreSondageDto,
     demandeur?: { role: Role },
   ): Promise<ResultatPagine<Sondage>> {
-    const administrateur = estAdministrateur(demandeur?.role);
+    const administrateur =
+      estAdministrateur(demandeur?.role) && !filtre.vuePublique;
     const tri = triAutorise(filtre.tri, TRIS_AUTORISES, 'createdAt');
 
     const requete = this.sondages
@@ -337,23 +338,26 @@ export class SondageService {
   /**
    * Supprime un sondage.
    *
-   * Refusé dès qu'un bulletin existe : la suppression emporterait en cascade
-   * des votes exprimés, et le bureau perdrait la trace d'une consultation qui a
-   * eu lieu. La clôture est la sortie prévue.
+   * Ses bulletins partent avec lui, en cascade. Un vote en cours ne s'efface
+   * donc pas sous les votants : on le clôt d'abord, ce qui laisse aussi le
+   * temps de relever le résultat.
    */
   async supprimer(id: string): Promise<void> {
     const sondage = await this.trouver(id, { role: Role.ADMIN });
 
-    if (sondage.totalVotes > 0) {
+    if (sondage.totalVotes > 0 && sondage.statut !== StatutSondage.CLOS) {
       throw new ForbiddenException(
-        `Ce sondage compte ${sondage.totalVotes} vote(s) : clôturez-le plutôt ` +
-          'que de le supprimer.',
+        `Ce sondage compte ${sondage.totalVotes} vote(s) : clôturez-le avant ` +
+          'de le supprimer.',
       );
     }
 
     await this.sondages.delete(id);
     // La base d'abord : si elle échoue, les images servent encore.
     await this.nettoyage.retirer(...sondage.options.map((o) => o.image));
+    this.logger.log(
+      `Sondage supprimé : ${sondage.titre} (${sondage.totalVotes} vote(s))`,
+    );
   }
 
   // ──────────────────────────────  Vote  ────────────────────────────────

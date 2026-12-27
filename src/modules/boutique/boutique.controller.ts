@@ -33,6 +33,7 @@ import {
 } from '../../common/swagger';
 import { AuthOptionnelle } from '../auth/decorators/auth-optionnelle.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ReserveAuxActionsSensibles } from '../bureau/decorators/privilege.decorator';
 import { User } from '../user/entities/user.entity';
 import { UserService } from '../user/user.service';
 import { BoutiqueService } from './boutique.service';
@@ -226,6 +227,7 @@ export class BoutiqueController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete(':id')
   @ApiOperation({
     summary: 'Retirer un produit du catalogue',

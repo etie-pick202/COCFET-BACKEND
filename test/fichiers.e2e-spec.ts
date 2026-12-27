@@ -16,6 +16,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 /**
@@ -282,6 +283,7 @@ describe('Fichiers en stockage local (e2e)', () => {
     });
 
     it('réserve la suppression au bureau', async () => {
+      await habiliter(app, admin);
       // La clé seule ne dit pas à quelle entité l'objet est rattaché : rien ne
       // garantirait que le demandeur en est le propriétaire.
       const envoi = await request(app.getHttpServer())

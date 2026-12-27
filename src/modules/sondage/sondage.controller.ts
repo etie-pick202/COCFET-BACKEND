@@ -34,6 +34,7 @@ import {
 } from '../../common/swagger';
 import { AuthOptionnelle } from '../auth/decorators/auth-optionnelle.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ReserveAuxActionsSensibles } from '../bureau/decorators/privilege.decorator';
 import { UserService } from '../user/user.service';
 import {
   CreerSondageDto,
@@ -286,18 +287,19 @@ export class SondageController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Supprimer un sondage',
     description:
-      'Refusé dès qu’un bulletin existe : la suppression emporterait des ' +
-      'votes exprimés. La clôture est la sortie prévue.',
+      'Définitif : les votes exprimés partent avec lui. Refusé tant qu’un ' +
+      'sondage déjà voté n’est pas clos.',
   })
   @ApiNoContentResponse({ description: 'Sondage supprimé.' })
   @ApiResponse({
     status: 403,
-    description: 'Le sondage compte des votes.',
+    description: 'Le sondage compte des votes et n’est pas clos.',
     type: ReponseErreurDto,
   })
   @ApiNotFoundResponse({

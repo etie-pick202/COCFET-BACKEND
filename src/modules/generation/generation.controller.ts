@@ -32,7 +32,10 @@ import {
 } from '../../common/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { ExigePrivilege } from '../bureau/decorators/privilege.decorator';
+import {
+  ExigePrivilege,
+  ReserveAuxActionsSensibles,
+} from '../bureau/decorators/privilege.decorator';
 import { DesignerLogoDto } from '../bureau/dto/bureau.dto';
 import { PrivilegeGuard } from '../bureau/guards/privilege.guard';
 import { Privilege } from '../bureau/privileges';
@@ -218,6 +221,7 @@ export class GenerationController {
   @Roles(Role.ADMIN)
   // La clé passe en paramètre de requête et non en segment d'URL : elle
   // contient une barre oblique, qu'un segment de chemin découperait.
+  @ReserveAuxActionsSensibles()
   @Delete(':id/logos')
   @ApiOperation({
     summary: 'Retirer une déclinaison de logo',
@@ -316,6 +320,7 @@ export class GenerationController {
 
   @ApiBearerAuth()
   @Roles(Role.ADMIN)
+  @ReserveAuxActionsSensibles()
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({

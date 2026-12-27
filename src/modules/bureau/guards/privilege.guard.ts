@@ -6,11 +6,11 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { BureauService } from '../bureau.service';
-import { PRIVILEGE_KEY } from '../decorators/privilege.decorator';
+import { PRIVILEGE_KEY } from '../privilege-key';
 import { detient, Privilege } from '../privileges';
 import { Role } from '../../../common/enums/role.enum';
 
-const MESSAGES_REFUS: Record<Privilege, string> = {
+export const MESSAGES_REFUS: Record<Privilege, string> = {
   [Privilege.TRESORERIE]:
     'Les chiffres de la trésorerie sont réservés aux postes qui en ont la charge.',
   [Privilege.RETRAIT]: 'Seuls les postes habilités peuvent initier un retrait.',
@@ -18,6 +18,8 @@ const MESSAGES_REFUS: Record<Privilege, string> = {
     'Seuls les postes habilités peuvent transférer le billet d’un inscrit.',
   [Privilege.GESTION_ACCES]:
     'Seuls les postes qui gèrent les accès peuvent nommer les administrateurs, régler les postes et placer les membres du bureau.',
+  [Privilege.ACTIONS_SENSIBLES]:
+    'Réservé à la présidence, au secrétariat, à la trésorerie et à leurs adjoints : demandez à l’un d’eux.',
 };
 
 /**
@@ -40,12 +42,12 @@ export class PrivilegeGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const requis = this.reflector.getAllAndOverride<Privilege>(PRIVILEGE_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const requis = this.reflector.getAllAndOverride<Privilege[]>(
+      PRIVILEGE_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
-    if (!requis) {
+    if (!requis?.length) {
       return true;
     }
 
@@ -57,20 +59,15 @@ export class PrivilegeGuard implements CanActivate {
       throw new ForbiddenException('Authentification requise.');
     }
 
-    // Aucun privilege de poste ne lui est oppose : l'exploitation passe
-    // au-dessus de ceux du bureau, finances comprises.
-    if (user.role === Role.SUPER_ADMIN) {
-      return true;
-    }
+    const privileges = await this.bureauService.droitsDe(user);
+    const manquant = requis.find((p) => !detient(privileges, p));
 
-    const privileges = await this.bureauService.privilegesDe(user.id);
-
-    if (!detient(privileges, requis)) {
+    if (manquant) {
       // Message volontairement explicite : contrairement à une ressource dont
       // l'existence doit rester secrète, ici la personne est légitimement
       // dans le bureau. Lui dire quel poste ouvre ce droit lui évite de
       // chercher une panne là où il n'y a qu'une règle.
-      throw new ForbiddenException(MESSAGES_REFUS[requis]);
+      throw new ForbiddenException(MESSAGES_REFUS[manquant]);
     }
 
     return true;
