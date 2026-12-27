@@ -26,6 +26,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CHOIX_MAX, OPTIONS_MAX } from '../options';
+import { PrecisionDate } from '../precision-date';
 import { PaginationDto } from '../../../common/pagination';
 import {
   ControleAcces,
@@ -100,6 +101,17 @@ export class CreerEvenementDto {
   @IsDateString()
   @IsOptional()
   dateFin?: string;
+
+  @ApiPropertyOptional({
+    enum: PrecisionDate,
+    default: PrecisionDate.HEURE,
+    description:
+      'JOUR ou MOIS tant que l’heure, ou le jour, n’est pas fixé. La ' +
+      'billetterie reste alors fermée.',
+  })
+  @IsEnum(PrecisionDate)
+  @IsOptional()
+  precisionDate?: PrecisionDate;
 
   @ApiProperty({ example: 'Campus UCAC-ICAM, Douala' })
   @IsString()
