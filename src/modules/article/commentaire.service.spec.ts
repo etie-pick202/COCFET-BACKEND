@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Repository } from 'typeorm';
+import { BureauService } from '../bureau/bureau.service';
 import { Role } from '../../common/enums/role.enum';
 import { PaginationDto } from '../../common/pagination';
 import { CommentaireService } from './commentaire.service';
@@ -13,6 +14,7 @@ import { CommentaireArticle } from './entities/commentaire-article.entity';
 
 describe('CommentaireService', () => {
   let service: CommentaireService;
+  const autorise = jest.fn<Promise<boolean>, unknown[]>();
   let article: Partial<Article> | null;
   let commentaire: Partial<CommentaireArticle> | null;
   let recents: number;
@@ -55,11 +57,13 @@ describe('CommentaireService', () => {
       delete: jest.fn(() => Promise.resolve({ affected: 1 })),
     };
 
+    autorise.mockReset().mockResolvedValue(false);
     service = new CommentaireService(
       commentaires as unknown as Repository<CommentaireArticle>,
       {
         findOneBy: jest.fn(() => Promise.resolve(article)),
       } as unknown as Repository<Article>,
+      { autorise } as unknown as BureauService,
     );
   });
 
@@ -137,7 +141,9 @@ describe('CommentaireService', () => {
     expect(commentaires.delete).toHaveBeenCalledWith('c1');
   });
 
-  it('laisse l’administration supprimer celui d’un autre', async () => {
+  it('laisse un poste habilité supprimer celui d’un autre', async () => {
+    autorise.mockResolvedValue(true);
+
     await service.supprimer('c1', { id: 'u9', role: Role.ADMIN });
 
     expect(commentaires.delete).toHaveBeenCalledWith('c1');
@@ -147,6 +153,13 @@ describe('CommentaireService', () => {
     await expect(
       service.supprimer('c1', { id: 'u9', role: Role.STUDENT }),
     ).rejects.toThrow(ForbiddenException);
+    expect(commentaires.delete).not.toHaveBeenCalled();
+  });
+
+  it('invite un administrateur non habilité à masquer plutôt', async () => {
+    await expect(
+      service.supprimer('c1', { id: 'u9', role: Role.ADMIN }),
+    ).rejects.toThrow('Vous pouvez masquer ce commentaire');
     expect(commentaires.delete).not.toHaveBeenCalled();
   });
 

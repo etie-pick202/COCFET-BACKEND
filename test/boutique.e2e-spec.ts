@@ -20,6 +20,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 const PRODUITS = '/api/v1/produits';
@@ -137,6 +138,7 @@ describe('Boutique (e2e)', () => {
     });
 
     it('cache les produits retirés au public', async () => {
+      await habiliter(app, admin);
       const id = await creerEtRecuperer();
       await request(app.getHttpServer())
         .delete(`${PRODUITS}/${id}`)
@@ -151,6 +153,7 @@ describe('Boutique (e2e)', () => {
     });
 
     it('ignore un filtre de statut venant d’un non-administrateur', async () => {
+      await habiliter(app, admin);
       // Demander explicitement les retirés ne doit pas contourner la règle.
       const id = await creerEtRecuperer();
       await request(app.getHttpServer())
@@ -168,6 +171,7 @@ describe('Boutique (e2e)', () => {
     });
 
     it('répond 404 sur un produit retiré, comme sur un identifiant inconnu', async () => {
+      await habiliter(app, admin);
       const id = await creerEtRecuperer();
       await request(app.getHttpServer())
         .delete(`${PRODUITS}/${id}`)
@@ -235,6 +239,7 @@ describe('Boutique (e2e)', () => {
     });
 
     it('laisse l’administration filtrer les retirés', async () => {
+      await habiliter(app, admin);
       const id = await creerEtRecuperer();
       await request(app.getHttpServer())
         .delete(`${PRODUITS}/${id}`)

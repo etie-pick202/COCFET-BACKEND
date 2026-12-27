@@ -15,6 +15,8 @@ import {
   Inscription,
   StatutInscription,
 } from '../billetterie/entities/inscription.entity';
+import { BureauService } from '../bureau/bureau.service';
+import { Privilege } from '../bureau/privileges';
 import { GenerationService } from '../generation/generation.service';
 import { TypeNotification } from '../notification/entities/notification.entity';
 import { NotificationService } from '../notification/notification.service';
@@ -51,6 +53,9 @@ const STATUTS_PUBLICS: readonly StatutEvenement[] = [
 const HEURE_REQUISE =
   'Fixez d’abord la date et l’heure : le billet et les rappels les annoncent.';
 
+/** Qui fait la demande : le passé ne s'écrit pas avec le seul rôle. */
+type Demandeur = { id: string; role: Role };
+
 const TRIS_AUTORISES = ['dateDebut', 'createdAt', 'titre'] as const;
 
 @Injectable()
@@ -63,6 +68,7 @@ export class EvenementService {
     private readonly generationService: GenerationService,
     private readonly notificationService: NotificationService,
     private readonly nettoyage: NettoyageFichiers,
+    private readonly bureau: BureauService,
   ) {}
 
   // ─────────────────────────────  Lecture  ──────────────────────────────
@@ -78,7 +84,8 @@ export class EvenementService {
     filtre: FiltreEvenementDto,
     demandeur?: { role: Role },
   ): Promise<ResultatPagine<Evenement>> {
-    const administrateur = estAdministrateur(demandeur?.role);
+    const administrateur =
+      estAdministrateur(demandeur?.role) && !filtre.vuePublique;
     const tri = triAutorise(filtre.tri, TRIS_AUTORISES, 'dateDebut');
 
     const requete = this.evenements
@@ -187,10 +194,16 @@ export class EvenementService {
 
   // ────────────────────────────  Écriture  ──────────────────────────────
 
-  async creer(dto: CreerEvenementDto): Promise<Evenement> {
-    return this.evenements.save(
-      this.preparer(dto, await this.generationService.trouverActive()),
+  async creer(
+    dto: CreerEvenementDto,
+    demandeur: Demandeur,
+  ): Promise<Evenement> {
+    const evenement = this.preparer(
+      dto,
+      await this.generationService.trouverActive(),
     );
+    await this.verifierDroitSurLePasse([evenement], demandeur);
+    return this.evenements.save(evenement);
   }
 
   /**
@@ -200,7 +213,10 @@ export class EvenementService {
    * lesquels manquent, et la renvoyer créerait des doublons. Les refus sont
    * donc tous relevés d'abord, ligne par ligne, avant la moindre écriture.
    */
-  async creerProgramme(dto: CreerProgrammeDto): Promise<Evenement[]> {
+  async creerProgramme(
+    dto: CreerProgrammeDto,
+    demandeur: Demandeur,
+  ): Promise<Evenement[]> {
     const publier = dto.publier ?? false;
     const generation = await this.generationService.trouverActive();
     const refus: string[] = [];
@@ -226,9 +242,16 @@ export class EvenementService {
       );
     }
 
+    await this.verifierDroitSurLePasse(evenements, demandeur);
+
     // `save` sur une liste écrit dans une seule transaction.
     const crees = await this.evenements.save(evenements);
-    return publier ? this.publierLot(crees.map((e) => e.id)) : crees;
+    return publier
+      ? this.publierLot(
+          crees.map((e) => e.id),
+          demandeur,
+        )
+      : crees;
   }
 
   private preparer(
@@ -261,6 +284,7 @@ export class EvenementService {
   async mettreAJour(
     id: string,
     dto: MettreAJourEvenementDto,
+    demandeur: Demandeur,
   ): Promise<Evenement> {
     const evenement = await this.trouver(id, { role: Role.ADMIN });
 
@@ -315,10 +339,21 @@ export class EvenementService {
       }
     }
 
+    const dates = calerDates(
+      precision,
+      new Date(debut),
+      fin ? new Date(fin) : null,
+    );
+    // Corriger le texte d'un événement passé reste ouvert à tous ; l'envoyer
+    // dans le passé, ou l'y déplacer, non.
+    if (dates.dateDebut.getTime() !== evenement.dateDebut.getTime()) {
+      await this.verifierDroitSurLePasse([dates], demandeur);
+    }
+
     await this.evenements.update(id, {
       ...dto,
       ...(options ? { options } : {}),
-      ...calerDates(precision, new Date(debut), fin ? new Date(fin) : null),
+      ...dates,
     });
 
     await this.nettoyage.remplacer(
@@ -334,17 +369,24 @@ export class EvenementService {
    *
    * La publication est le seul moment où une diffusion part : republier un
    * événement déjà publié ne renotifie personne, sans quoi une correction de
-   * faute de frappe alerterait toute la promotion.
+   * faute de frappe alerterait toute la promotion. Un événement passé, ajouté
+   * après coup pour compléter le programme, ne prévient personne non plus.
    */
-  async publier(id: string): Promise<Evenement> {
+  async publier(id: string, demandeur: Demandeur): Promise<Evenement> {
     const evenement = await this.trouver(id, { role: Role.ADMIN });
 
     if (evenement.statut === StatutEvenement.PUBLIE) {
       return evenement;
     }
     this.verifierPubliable(evenement);
+    await this.verifierDroitSurLePasse([evenement], demandeur);
 
     await this.evenements.update(id, { statut: StatutEvenement.PUBLIE });
+
+    if (this.aCommence(evenement)) {
+      this.logger.log(`Événement passé ajouté : ${evenement.titre}`);
+      return this.trouver(id, { role: Role.ADMIN });
+    }
 
     await this.notificationService.diffuser({
       type: TypeNotification.EVENEMENT,
@@ -368,7 +410,7 @@ export class EvenementService {
    * Publiés un à un, les vingt événements d'une année enverraient vingt emails
    * à chacun le même jour.
    */
-  async publierLot(ids: string[]): Promise<Evenement[]> {
+  async publierLot(ids: string[], demandeur: Demandeur): Promise<Evenement[]> {
     const trouves = await this.evenements.find({
       where: { id: In(ids) },
       order: { dateDebut: 'ASC' },
@@ -388,14 +430,18 @@ export class EvenementService {
       }
     }
 
+    await this.verifierDroitSurLePasse(nouveaux, demandeur);
+
     if (nouveaux.length === 1) {
-      await this.publier(nouveaux[0].id);
+      await this.publier(nouveaux[0].id, demandeur);
     } else if (nouveaux.length > 1) {
       await this.evenements.update(
         { id: In(nouveaux.map((e) => e.id)) },
         { statut: StatutEvenement.PUBLIE },
       );
-      await this.annoncerLeProgramme(nouveaux);
+      await this.annoncerLeProgramme(
+        nouveaux.filter((e) => !this.aCommence(e)),
+      );
     }
 
     return this.evenements.find({
@@ -404,7 +450,11 @@ export class EvenementService {
     });
   }
 
+  /** N'annonce que ce qui vient : on ne note pas une date passée. */
   private async annoncerLeProgramme(evenements: Evenement[]): Promise<void> {
+    if (evenements.length === 0) {
+      return;
+    }
     const cites = evenements
       .slice(0, 3)
       .map((e) => `${e.titre} (${this.jour(e)})`)
@@ -414,7 +464,7 @@ export class EvenementService {
 
     await this.notificationService.diffuser({
       type: TypeNotification.EVENEMENT,
-      titre: `Le programme est en ligne : ${evenements.length} événements`,
+      titre: `Le programme est en ligne : ${evenements.length} événement${evenements.length > 1 ? 's' : ''}`,
       message:
         `À noter dans votre agenda : ${cites}` +
         (reste > 0 ? ` et ${reste} autre${pluriel}.` : '.'),
@@ -556,11 +606,24 @@ export class EvenementService {
         'Cet événement est annulé : rétablissez-le plutôt.',
       );
     }
-    if (evenement.dateDebut.getTime() <= Date.now()) {
-      throw new BadRequestException(
-        'La date de cet événement est passée : corrigez-la avant de publier.',
+  }
+
+  private async verifierDroitSurLePasse(
+    evenements: Pick<Evenement, 'dateDebut'>[],
+    demandeur: Demandeur,
+  ): Promise<void> {
+    if (
+      evenements.some((e) => this.aCommence(e)) &&
+      !(await this.bureau.autorise(demandeur, Privilege.ACTIONS_SENSIBLES))
+    ) {
+      throw new ForbiddenException(
+        'Cette date est déjà passée. Ajouter un événement passé est réservé à la présidence, au secrétariat, à la trésorerie et à leurs adjoints.',
       );
     }
+  }
+
+  private aCommence(evenement: Pick<Evenement, 'dateDebut'>): boolean {
+    return evenement.dateDebut.getTime() <= Date.now();
   }
 
   private fin(evenement: Evenement): number {

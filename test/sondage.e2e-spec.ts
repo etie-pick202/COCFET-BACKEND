@@ -21,6 +21,7 @@ import {
   CompteDeTest,
   creerCompteAuthentifie,
   purgerUtilisateurs,
+  habiliter,
 } from './utils/authentification';
 
 const SONDAGES = '/api/v1/sondages';
@@ -308,16 +309,45 @@ describe('Sondages (e2e)', () => {
       await voter(id, admin, [optionIds[0]]).expect(409);
     });
 
-    it('refuse de supprimer un sondage ayant reçu des bulletins', async () => {
-      // Effacer le sondage effacerait le résultat d'une consultation qui a eu
-      // lieu.
+    it('ne supprime un sondage voté qu’une fois clos, bulletins compris', async () => {
+      await habiliter(app, admin);
       const { id, optionIds } = await ouvrir();
+      const autre = await ouvrir({ titre: 'Un autre sondage' });
       await voter(id, etudiant, [optionIds[0]]).expect(201);
+      await voter(autre.id, etudiant, [autre.optionIds[0]]).expect(201);
+      const supprimer = (compte: CompteDeTest) =>
+        request(app.getHttpServer())
+          .delete(`${SONDAGES}/${id}`)
+          .set(compte.entetes);
 
+      await supprimer(admin).expect(403);
       await request(app.getHttpServer())
-        .delete(`${SONDAGES}/${id}`)
+        .post(`${SONDAGES}/${id}/clore`)
         .set(admin.entetes)
-        .expect(403);
+        .expect(201);
+      await supprimer(etudiant).expect(403);
+      await supprimer(admin).expect(204);
+
+      await consulter(id, admin).expect(404);
+      // Seul l'autre sondage garde le sien.
+      await expect(votes.count()).resolves.toBe(1);
+      await expect(participations.count()).resolves.toBe(1);
+    });
+
+    it('cache les brouillons à un administrateur sur les pages publiques', async () => {
+      await creer().expect(201);
+      const total = async (query: object) => {
+        const r = await request(app.getHttpServer())
+          .get(SONDAGES)
+          .query(query)
+          .set(admin.entetes)
+          .expect(200);
+        return (r.body as { meta: { total: number } }).meta.total;
+      };
+
+      await expect(total({})).resolves.toBe(1);
+      await expect(total({ vuePublique: false })).resolves.toBe(1);
+      await expect(total({ vuePublique: true })).resolves.toBe(0);
     });
   });
 

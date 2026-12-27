@@ -496,6 +496,30 @@ describe('Actualités (e2e)', () => {
       expect((lu.body as { vues: number }).vues).toBe(2);
     });
 
+    it('retire un article archivé des pages publiques, même pour le bureau', async () => {
+      const { id } = await redigerEtPublier();
+      await redigerEtPublier({ titre: 'Toujours en ligne' });
+      await request(app.getHttpServer())
+        .post(`${ARTICLES}/${id}/archiver`)
+        .set(admin.entetes)
+        .expect(201);
+      const titres = async (query: object) => {
+        const r = await request(app.getHttpServer())
+          .get(ARTICLES)
+          .query(query)
+          .set(admin.entetes)
+          .expect(200);
+        return (r.body as { donnees: { titre: string }[] }).donnees.map(
+          (a) => a.titre,
+        );
+      };
+
+      await expect(titres({})).resolves.toHaveLength(2);
+      await expect(titres({ vuePublique: true })).resolves.toEqual([
+        'Toujours en ligne',
+      ]);
+    });
+
     it('ne compte pas un brouillon', async () => {
       const creation = await request(app.getHttpServer())
         .post(ARTICLES)

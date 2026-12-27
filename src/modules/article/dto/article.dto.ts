@@ -15,7 +15,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import { PaginationDto } from '../../../common/pagination';
+import { FiltrePublicDto } from '../../../common/pagination';
 import { AudienceArticle, StatutArticle } from '../entities/article.entity';
 
 export class CreerArticleDto {
@@ -157,7 +157,7 @@ export class PublierArticleDto {
   le?: string;
 }
 
-export class FiltreArticleDto extends PaginationDto {
+export class FiltreArticleDto extends FiltrePublicDto {
   @ApiPropertyOptional({ example: 'Vie du campus' })
   @IsString()
   @MaxLength(80)

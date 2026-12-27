@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Generation } from '../generation/entities/generation.entity';
 import { MailModule } from '../mail/mail.module';
@@ -9,6 +9,9 @@ import { MembreBureau } from './entities/membre-bureau.entity';
 import { PosteBureau } from './entities/poste-bureau.entity';
 import { PreferenceEmailModule } from '../notification/preference-email.module';
 
+// Global : presque tous les modules ont une suppression à réserver à certains
+// postes, et l'importer dans chacun créerait des cycles.
+@Global()
 @Module({
   imports: [
     PreferenceEmailModule,

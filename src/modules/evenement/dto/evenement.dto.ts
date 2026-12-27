@@ -27,7 +27,7 @@ import {
 } from 'class-validator';
 import { CHOIX_MAX, OPTIONS_MAX } from '../options';
 import { PrecisionDate } from '../precision-date';
-import { PaginationDto } from '../../../common/pagination';
+import { FiltrePublicDto } from '../../../common/pagination';
 import {
   ControleAcces,
   StatutEvenement,
@@ -287,7 +287,7 @@ export class MettreAJourEvenementDto extends PartialType(
   OmitType(CreerEvenementDto, ['billetterieOuverte'] as const),
 ) {}
 
-export class FiltreEvenementDto extends PaginationDto {
+export class FiltreEvenementDto extends FiltrePublicDto {
   @ApiPropertyOptional({ enum: TypeEvenement })
   @IsEnum(TypeEvenement)
   @IsOptional()
