@@ -1,8 +1,14 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  OmitType,
+  PartialType,
+} from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -11,6 +17,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -195,13 +202,78 @@ export class CreerEvenementDto {
   @Max(60)
   @IsOptional()
   optionsFigeesAvantJours?: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Faux : l’événement est seulement annoncé, l’inscription s’ouvrira plus tard.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  billetterieOuverte?: boolean;
+}
+
+/** Au-delà, une saisie d'un seul tenant n'est plus relisible. */
+export const PROGRAMME_MAX = 60;
+
+export class CreerProgrammeDto {
+  @ApiProperty({ type: [CreerEvenementDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(PROGRAMME_MAX)
+  @ValidateNested({ each: true })
+  @Type(() => CreerEvenementDto)
+  evenements: CreerEvenementDto[];
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Vrai : tout est publié d’un coup, avec une seule notification.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  publier?: boolean;
+}
+
+export class PublierLotDto {
+  @ApiProperty({ type: [String], format: 'uuid' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  ids: string[];
+}
+
+export class OuvrirBilletterieDto {
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Faux : la billetterie s’ouvre sans prévenir personne.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  prevenir?: boolean;
+}
+
+export class AnnulerEvenementDto {
+  @ApiPropertyOptional({
+    example: 'Reporté à une date ultérieure.',
+    description: 'Affiché au public et envoyé aux inscrits.',
+  })
+  @IsString()
+  @MaxLength(300)
+  @IsOptional()
+  motif?: string;
 }
 
 /**
  * Tous les champs deviennent facultatifs, sauf le statut : il ne se modifie
- * que par les endpoints dédiés, qui portent chacun leurs propres contrôles.
+ * que par les endpoints dédiés, qui portent chacun leurs propres contrôles. La
+ * billetterie aussi : l'ouvrir prévient les gens.
  */
-export class MettreAJourEvenementDto extends PartialType(CreerEvenementDto) {}
+export class MettreAJourEvenementDto extends PartialType(
+  OmitType(CreerEvenementDto, ['billetterieOuverte'] as const),
+) {}
 
 export class FiltreEvenementDto extends PaginationDto {
   @ApiPropertyOptional({ enum: TypeEvenement })
@@ -212,7 +284,8 @@ export class FiltreEvenementDto extends PaginationDto {
   @ApiPropertyOptional({
     enum: StatutEvenement,
     description:
-      'Réservé aux administrateurs. Le public ne voit que les événements publiés.',
+      'Le public ne voit que les événements publiés ou annulés ; tout autre ' +
+      'statut demandé par lui est ignoré.',
   })
   @IsEnum(StatutEvenement)
   @IsOptional()

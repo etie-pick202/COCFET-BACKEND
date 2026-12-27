@@ -5,7 +5,10 @@ import { App } from 'supertest/types';
 import { Repository } from 'typeorm';
 import { AppModule } from './../src/app.module';
 import { MailService } from './../src/modules/mail/mail.service';
-import { Evenement } from './../src/modules/evenement/entities/evenement.entity';
+import {
+  Evenement,
+  StatutEvenement,
+} from './../src/modules/evenement/entities/evenement.entity';
 import {
   Notification,
   TypeNotification,
@@ -125,6 +128,15 @@ describe('Rappels (e2e)', () => {
     await service.envoyerLesRappelsDus();
     await expect(service.envoyerLesRappelsDus()).resolves.toBe(0);
     await expect(notifications.count()).resolves.toBe(1);
+  });
+
+  it('ne rappelle pas un événement annulé', async () => {
+    await programmer(alice.user, ilYA(1));
+    await evenements.update(evenement.id, { statut: StatutEvenement.ANNULE });
+
+    await service.envoyerLesRappelsDus();
+
+    await expect(notifications.count()).resolves.toBe(0);
   });
 
   it('laisse les rappels futurs intacts', async () => {

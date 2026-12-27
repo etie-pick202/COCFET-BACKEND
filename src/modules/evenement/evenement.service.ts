@@ -7,16 +7,21 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, MoreThan, Repository } from 'typeorm';
+import { Brackets, In, MoreThan, Repository } from 'typeorm';
 import { Role, estAdministrateur } from '../../common/enums/role.enum';
 import { beneficieDuTarifCampus } from '../../common/identite/identite-campus';
 import { paginer, ResultatPagine, triAutorise } from '../../common/pagination';
+import {
+  Inscription,
+  StatutInscription,
+} from '../billetterie/entities/inscription.entity';
 import { GenerationService } from '../generation/generation.service';
 import { TypeNotification } from '../notification/entities/notification.entity';
 import { NotificationService } from '../notification/notification.service';
 import { User } from '../user/entities/user.entity';
 import {
   CreerEvenementDto,
+  CreerProgrammeDto,
   EvenementAvecTarif,
   FiltreEvenementDto,
   MettreAJourEvenementDto,
@@ -32,6 +37,15 @@ import {
   lireUtilisations,
   normaliserOptions,
 } from './options';
+
+/**
+ * Ce que tout le monde peut voir. Un annulé en fait partie : le faire
+ * disparaître laisserait croire à une erreur, ou à un événement maintenu.
+ */
+const STATUTS_PUBLICS: readonly StatutEvenement[] = [
+  StatutEvenement.PUBLIE,
+  StatutEvenement.ANNULE,
+];
 
 const TRIS_AUTORISES = ['dateDebut', 'createdAt', 'titre'] as const;
 
@@ -52,8 +66,8 @@ export class EvenementService {
   /**
    * Liste les événements.
    *
-   * Un non-administrateur ne voit que les événements **publiés**, quel que
-   * soit le filtre qu'il envoie : un brouillon porte des tarifs et des dates
+   * Un non-administrateur ne voit que les événements **publiés ou annulés**,
+   * quel que soit le filtre qu'il envoie : un brouillon porte des tarifs et des dates
    * encore en discussion, et une archive n'a plus vocation à être proposée.
    */
   async lister(
@@ -72,8 +86,11 @@ export class EvenementService {
         requete.andWhere('e.statut = :statut', { statut: filtre.statut });
       }
     } else {
-      requete.andWhere('e.statut = :publie', {
-        publie: StatutEvenement.PUBLIE,
+      requete.andWhere('e.statut IN (:...visibles)', {
+        visibles:
+          filtre.statut && STATUTS_PUBLICS.includes(filtre.statut)
+            ? [filtre.statut]
+            : STATUTS_PUBLICS,
       });
     }
 
@@ -116,7 +133,7 @@ export class EvenementService {
     }
 
     if (
-      evenement.statut !== StatutEvenement.PUBLIE &&
+      !STATUTS_PUBLICS.includes(evenement.statut) &&
       !estAdministrateur(demandeur?.role)
     ) {
       // Même réponse qu'un identifiant inconnu : distinguer les deux
@@ -167,22 +184,65 @@ export class EvenementService {
   // ────────────────────────────  Écriture  ──────────────────────────────
 
   async creer(dto: CreerEvenementDto): Promise<Evenement> {
+    return this.evenements.save(
+      this.preparer(dto, await this.generationService.trouverActive()),
+    );
+  }
+
+  /**
+   * Enregistre tout un programme.
+   *
+   * Tout ou rien : la moitié d'une liste enregistrée obligerait à deviner
+   * lesquels manquent, et la renvoyer créerait des doublons. Les refus sont
+   * donc tous relevés d'abord, ligne par ligne, avant la moindre écriture.
+   */
+  async creerProgramme(dto: CreerProgrammeDto): Promise<Evenement[]> {
+    const publier = dto.publier ?? false;
+    const generation = await this.generationService.trouverActive();
+    const refus: string[] = [];
+
+    const evenements = dto.evenements.flatMap((ligne, i) => {
+      try {
+        const evenement = this.preparer(ligne, generation);
+        if (publier) {
+          this.verifierPubliable(evenement);
+        }
+        return [evenement];
+      } catch (erreur) {
+        refus.push(
+          `ligne ${i + 1} (« ${ligne.titre} ») : ${(erreur as Error).message}`,
+        );
+        return [];
+      }
+    });
+
+    if (refus.length > 0) {
+      throw new BadRequestException(
+        `Rien n’a été enregistré — ${refus.join(' ')}`,
+      );
+    }
+
+    // `save` sur une liste écrit dans une seule transaction.
+    const crees = await this.evenements.save(evenements);
+    return publier ? this.publierLot(crees.map((e) => e.id)) : crees;
+  }
+
+  private preparer(
+    dto: CreerEvenementDto,
+    generation: Evenement['generation'],
+  ): Evenement {
     this.verifierDates(dto.dateDebut, dto.dateFin);
 
-    const generation = await this.generationService.trouverActive();
-
-    return this.evenements.save(
-      this.evenements.create({
-        ...dto,
-        options: normaliserOptions(dto.options ?? []),
-        dateDebut: new Date(dto.dateDebut),
-        dateFin: dto.dateFin ? new Date(dto.dateFin) : null,
-        // Rattaché au mandat en cours : c'est ce qui permettra, une fois la
-        // génération archivée, de retrouver les événements de chaque promotion.
-        generation,
-        statut: StatutEvenement.BROUILLON,
-      }),
-    );
+    return this.evenements.create({
+      ...dto,
+      options: normaliserOptions(dto.options ?? []),
+      dateDebut: new Date(dto.dateDebut),
+      dateFin: dto.dateFin ? new Date(dto.dateFin) : null,
+      // Rattaché au mandat en cours : c'est ce qui permettra, une fois la
+      // génération archivée, de retrouver les événements de chaque promotion.
+      generation,
+      statut: StatutEvenement.BROUILLON,
+    });
   }
 
   async mettreAJour(
@@ -253,9 +313,215 @@ export class EvenementService {
     if (evenement.statut === StatutEvenement.PUBLIE) {
       return evenement;
     }
+    this.verifierPubliable(evenement);
+
+    await this.evenements.update(id, { statut: StatutEvenement.PUBLIE });
+
+    await this.notificationService.diffuser({
+      type: TypeNotification.EVENEMENT,
+      titre: `Nouvel événement : ${evenement.titre}`,
+      message:
+        `${evenement.titre} — ${evenement.lieu}, le ${this.jour(evenement)}.` +
+        (evenement.billetterieOuverte
+          ? ''
+          : ' Notez la date : les inscriptions ouvriront plus tard.'),
+      lien: `/evenements/${evenement.id}`,
+    });
+
+    this.logger.log(`Événement publié : ${evenement.titre}`);
+
+    return this.trouver(id, { role: Role.ADMIN });
+  }
+
+  /**
+   * Publie plusieurs brouillons, avec **une seule** notification.
+   *
+   * Publiés un à un, les vingt événements d'une année enverraient vingt emails
+   * à chacun le même jour.
+   */
+  async publierLot(ids: string[]): Promise<Evenement[]> {
+    const trouves = await this.evenements.find({
+      where: { id: In(ids) },
+      order: { dateDebut: 'ASC' },
+    });
+    if (trouves.length !== ids.length) {
+      throw new NotFoundException('L’un de ces événements n’existe plus.');
+    }
+
+    const nouveaux = trouves.filter((e) => e.statut !== StatutEvenement.PUBLIE);
+    for (const evenement of nouveaux) {
+      try {
+        this.verifierPubliable(evenement);
+      } catch (erreur) {
+        throw new BadRequestException(
+          `Rien n’a été publié — « ${evenement.titre} » : ${(erreur as Error).message}`,
+        );
+      }
+    }
+
+    if (nouveaux.length === 1) {
+      await this.publier(nouveaux[0].id);
+    } else if (nouveaux.length > 1) {
+      await this.evenements.update(
+        { id: In(nouveaux.map((e) => e.id)) },
+        { statut: StatutEvenement.PUBLIE },
+      );
+      await this.annoncerLeProgramme(nouveaux);
+    }
+
+    return this.evenements.find({
+      where: { id: In(ids) },
+      order: { dateDebut: 'ASC' },
+    });
+  }
+
+  private async annoncerLeProgramme(evenements: Evenement[]): Promise<void> {
+    const cites = evenements
+      .slice(0, 3)
+      .map((e) => `${e.titre} (${this.jour(e)})`)
+      .join(', ');
+    const reste = evenements.length - 3;
+    const pluriel = reste > 1 ? 's' : '';
+
+    await this.notificationService.diffuser({
+      type: TypeNotification.EVENEMENT,
+      titre: `Le programme est en ligne : ${evenements.length} événements`,
+      message:
+        `À noter dans votre agenda : ${cites}` +
+        (reste > 0 ? ` et ${reste} autre${pluriel}.` : '.'),
+      lien: '/evenements',
+    });
+    this.logger.log(`Programme publié : ${evenements.length} événements`);
+  }
+
+  // ─────────────────  Billetterie, annulation, rétablissement  ─────────────
+
+  async ouvrirBilletterie(id: string, prevenir: boolean): Promise<Evenement> {
+    const evenement = await this.trouver(id, { role: Role.ADMIN });
+    if (evenement.billetterieOuverte) {
+      return evenement;
+    }
+
+    await this.evenements.update(id, { billetterieOuverte: true });
+
+    // Un brouillon n'est pas visible : l'annoncer mènerait à une page absente.
+    if (prevenir && evenement.statut === StatutEvenement.PUBLIE) {
+      await this.notificationService.diffuser({
+        type: TypeNotification.EVENEMENT,
+        titre: `Inscriptions ouvertes : ${evenement.titre}`,
+        message: `Vous pouvez maintenant vous inscrire à « ${evenement.titre} », le ${this.jour(evenement)}.`,
+        lien: `/evenements/${evenement.id}`,
+      });
+    }
+
+    return this.trouver(id, { role: Role.ADMIN });
+  }
+
+  async fermerBilletterie(id: string): Promise<Evenement> {
+    await this.trouver(id, { role: Role.ADMIN });
+    await this.evenements.update(id, { billetterieOuverte: false });
+    return this.trouver(id, { role: Role.ADMIN });
+  }
+
+  /**
+   * Annule un événement publié, sans le faire disparaître.
+   *
+   * Seuls les inscrits sont prévenus : les autres le verront sur la page. Les
+   * inscriptions restent en base — ce sont elles qui diront au bureau qui
+   * rembourser, ce qu'aucun automatisme ne décide à sa place.
+   */
+  async annuler(id: string, motif?: string): Promise<Evenement> {
+    const evenement = await this.trouver(id, { role: Role.ADMIN });
+
+    if (evenement.statut === StatutEvenement.ANNULE) {
+      return evenement;
+    }
+    if (evenement.statut !== StatutEvenement.PUBLIE) {
+      throw new BadRequestException(
+        'Seul un événement publié s’annule : supprimez ce brouillon, ou laissez cette archive.',
+      );
+    }
+    if (this.fin(evenement) <= Date.now()) {
+      throw new BadRequestException('Cet événement a déjà eu lieu.');
+    }
+
+    const raison = motif?.trim() || null;
+    await this.evenements.update(id, {
+      statut: StatutEvenement.ANNULE,
+      motifAnnulation: raison,
+    });
+    await this.prevenirLesInscrits(
+      evenement,
+      `Événement annulé : ${evenement.titre}`,
+      `« ${evenement.titre} », prévu le ${this.jour(evenement)}, est annulé.` +
+        (raison ? ` ${raison}` : ''),
+    );
+    this.logger.log(`Événement annulé : ${evenement.titre}`);
+
+    return this.trouver(id, { role: Role.ADMIN });
+  }
+
+  async retablir(id: string): Promise<Evenement> {
+    const evenement = await this.trouver(id, { role: Role.ADMIN });
+
+    if (evenement.statut !== StatutEvenement.ANNULE) {
+      throw new BadRequestException('Cet événement n’est pas annulé.');
+    }
+    if (this.fin(evenement) <= Date.now()) {
+      throw new BadRequestException(
+        'La date de cet événement est passée : corrigez-la avant de le rétablir.',
+      );
+    }
+
+    await this.evenements.update(id, {
+      statut: StatutEvenement.PUBLIE,
+      motifAnnulation: null,
+    });
+    await this.prevenirLesInscrits(
+      evenement,
+      `Événement maintenu : ${evenement.titre}`,
+      `« ${evenement.titre} » aura bien lieu, le ${this.jour(evenement)}. Votre inscription reste valable.`,
+    );
+
+    return this.trouver(id, { role: Role.ADMIN });
+  }
+
+  private async prevenirLesInscrits(
+    evenement: Evenement,
+    titre: string,
+    message: string,
+  ): Promise<void> {
+    const inscriptions = await this.evenements.manager.find(Inscription, {
+      where: {
+        evenement: { id: evenement.id },
+        statut: In([StatutInscription.CONFIRMEE, StatutInscription.EN_ATTENTE]),
+      },
+      relations: { user: true, payeur: true },
+    });
+    // Qui a offert un billet est concerné aussi : c'est lui qui a payé.
+    const inscrits = new Map(
+      inscriptions
+        .flatMap((i) => (i.payeur ? [i.user, i.payeur] : [i.user]))
+        .map((user) => [user.id, user]),
+    );
+
+    await this.notificationService.notifierPlusieurs([...inscrits.values()], {
+      type: TypeNotification.EVENEMENT,
+      titre,
+      message,
+      lien: `/evenements/${evenement.id}`,
+    });
+  }
+
+  private verifierPubliable(evenement: Evenement): void {
     if (evenement.statut === StatutEvenement.ARCHIVE) {
       throw new BadRequestException(
         'Un événement archivé ne peut pas être republié.',
+      );
+    }
+    if (evenement.statut === StatutEvenement.ANNULE) {
+      throw new BadRequestException(
+        'Cet événement est annulé : rétablissez-le plutôt.',
       );
     }
     if (evenement.dateDebut.getTime() <= Date.now()) {
@@ -263,19 +529,17 @@ export class EvenementService {
         'La date de cet événement est passée : corrigez-la avant de publier.',
       );
     }
+  }
 
-    await this.evenements.update(id, { statut: StatutEvenement.PUBLIE });
+  private fin(evenement: Evenement): number {
+    return (evenement.dateFin ?? evenement.dateDebut).getTime();
+  }
 
-    await this.notificationService.diffuser({
-      type: TypeNotification.EVENEMENT,
-      titre: `Nouvel événement : ${evenement.titre}`,
-      message: `${evenement.titre} — ${evenement.lieu}, le ${evenement.dateDebut.toLocaleDateString('fr-FR')}.`,
-      lien: `/evenements/${evenement.id}`,
+  /** Le jour vu du campus : le serveur, lui, vit en temps universel. */
+  private jour(evenement: Evenement): string {
+    return evenement.dateDebut.toLocaleDateString('fr-FR', {
+      timeZone: 'Africa/Douala',
     });
-
-    this.logger.log(`Événement publié : ${evenement.titre}`);
-
-    return this.trouver(id, { role: Role.ADMIN });
   }
 
   async archiver(id: string): Promise<Evenement> {
