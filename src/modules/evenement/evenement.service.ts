@@ -37,6 +37,7 @@ import {
   lireUtilisations,
   normaliserOptions,
 } from './options';
+import { calerDates, direLaDate, PrecisionDate } from './precision-date';
 
 /**
  * Ce que tout le monde peut voir. Un annulé en fait partie : le faire
@@ -46,6 +47,9 @@ const STATUTS_PUBLICS: readonly StatutEvenement[] = [
   StatutEvenement.PUBLIE,
   StatutEvenement.ANNULE,
 ];
+
+const HEURE_REQUISE =
+  'Fixez d’abord la date et l’heure : le billet et les rappels les annoncent.';
 
 const TRIS_AUTORISES = ['dateDebut', 'createdAt', 'titre'] as const;
 
@@ -232,12 +236,21 @@ export class EvenementService {
     generation: Evenement['generation'],
   ): Evenement {
     this.verifierDates(dto.dateDebut, dto.dateFin);
+    const precision = dto.precisionDate ?? PrecisionDate.HEURE;
+    const heureFixee = precision === PrecisionDate.HEURE;
+    if (!heureFixee && dto.billetterieOuverte) {
+      throw new BadRequestException(HEURE_REQUISE);
+    }
 
     return this.evenements.create({
       ...dto,
       options: normaliserOptions(dto.options ?? []),
-      dateDebut: new Date(dto.dateDebut),
-      dateFin: dto.dateFin ? new Date(dto.dateFin) : null,
+      ...calerDates(
+        precision,
+        new Date(dto.dateDebut),
+        dto.dateFin ? new Date(dto.dateFin) : null,
+      ),
+      ...(heureFixee ? {} : { billetterieOuverte: false }),
       // Rattaché au mandat en cours : c'est ce qui permettra, une fois la
       // génération archivée, de retrouver les événements de chaque promotion.
       generation,
@@ -252,8 +265,25 @@ export class EvenementService {
     const evenement = await this.trouver(id, { role: Role.ADMIN });
 
     const debut = dto.dateDebut ?? evenement.dateDebut.toISOString();
-    const fin = dto.dateFin ?? evenement.dateFin?.toISOString() ?? undefined;
+    // `null` retire la date de fin ; absent, elle ne change pas.
+    const fin =
+      dto.dateFin === undefined
+        ? evenement.dateFin?.toISOString()
+        : dto.dateFin;
     this.verifierDates(debut, fin);
+
+    const precision = dto.precisionDate ?? evenement.precisionDate;
+    if (
+      precision !== PrecisionDate.HEURE &&
+      (evenement.billetterieOuverte || evenement.inscriptionsActuelles > 0)
+    ) {
+      // Des gens s'inscrivent, ou se sont inscrits, sur la foi d'une heure.
+      throw new BadRequestException(
+        evenement.inscriptionsActuelles > 0
+          ? 'Cet événement a déjà des inscrits : il lui faut une date et une heure.'
+          : 'Fermez d’abord la billetterie : on ne s’inscrit pas sans date ni heure fixées.',
+      );
+    }
 
     if (
       dto.capaciteMax !== undefined &&
@@ -288,8 +318,7 @@ export class EvenementService {
     await this.evenements.update(id, {
       ...dto,
       ...(options ? { options } : {}),
-      ...(dto.dateDebut ? { dateDebut: new Date(dto.dateDebut) } : {}),
-      ...(dto.dateFin ? { dateFin: new Date(dto.dateFin) } : {}),
+      ...calerDates(precision, new Date(debut), fin ? new Date(fin) : null),
     });
 
     await this.nettoyage.remplacer(
@@ -321,7 +350,7 @@ export class EvenementService {
       type: TypeNotification.EVENEMENT,
       titre: `Nouvel événement : ${evenement.titre}`,
       message:
-        `${evenement.titre} — ${evenement.lieu}, le ${this.jour(evenement)}.` +
+        `${evenement.titre} — ${evenement.lieu}, ${this.quand(evenement)}.` +
         (evenement.billetterieOuverte
           ? ''
           : ' Notez la date : les inscriptions ouvriront plus tard.'),
@@ -401,6 +430,9 @@ export class EvenementService {
     if (evenement.billetterieOuverte) {
       return evenement;
     }
+    if (evenement.precisionDate !== PrecisionDate.HEURE) {
+      throw new BadRequestException(HEURE_REQUISE);
+    }
 
     await this.evenements.update(id, { billetterieOuverte: true });
 
@@ -453,7 +485,7 @@ export class EvenementService {
     await this.prevenirLesInscrits(
       evenement,
       `Événement annulé : ${evenement.titre}`,
-      `« ${evenement.titre} », prévu le ${this.jour(evenement)}, est annulé.` +
+      `« ${evenement.titre} », prévu ${this.quand(evenement)}, est annulé.` +
         (raison ? ` ${raison}` : ''),
     );
     this.logger.log(`Événement annulé : ${evenement.titre}`);
@@ -480,7 +512,7 @@ export class EvenementService {
     await this.prevenirLesInscrits(
       evenement,
       `Événement maintenu : ${evenement.titre}`,
-      `« ${evenement.titre} » aura bien lieu, le ${this.jour(evenement)}. Votre inscription reste valable.`,
+      `« ${evenement.titre} » aura bien lieu, ${this.quand(evenement)}. Votre inscription reste valable.`,
     );
 
     return this.trouver(id, { role: Role.ADMIN });
@@ -535,11 +567,15 @@ export class EvenementService {
     return (evenement.dateFin ?? evenement.dateDebut).getTime();
   }
 
+  private quand(evenement: Evenement): string {
+    const article =
+      evenement.precisionDate === PrecisionDate.MOIS ? 'en' : 'le';
+    return `${article} ${this.jour(evenement)}`;
+  }
+
   /** Le jour vu du campus : le serveur, lui, vit en temps universel. */
   private jour(evenement: Evenement): string {
-    return evenement.dateDebut.toLocaleDateString('fr-FR', {
-      timeZone: 'Africa/Douala',
-    });
+    return direLaDate(evenement.dateDebut, evenement.precisionDate);
   }
 
   async archiver(id: string): Promise<Evenement> {
