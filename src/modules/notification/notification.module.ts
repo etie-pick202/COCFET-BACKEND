@@ -5,7 +5,10 @@ import { GenerationModule } from '../generation/generation.module';
 import { MailModule } from '../mail/mail.module';
 import { User } from '../user/entities/user.entity';
 import { CanalNotificationJournal } from './adaptateurs/canal-notification-journal';
+import { AnnonceController } from './annonce.controller';
+import { AnnonceService } from './annonce.service';
 import { AlerteTresorerieService } from './alerte-tresorerie.service';
+import { AnnonceProgrammee } from './entities/annonce-programmee.entity';
 import { Notification } from './entities/notification.entity';
 import { PreferenceNotification } from './entities/preference-notification.entity';
 import { Rappel } from './entities/rappel.entity';
@@ -20,6 +23,7 @@ import { RappelService } from './rappel.service';
       Notification,
       PreferenceNotification,
       Rappel,
+      AnnonceProgrammee,
       User,
     ]),
     GenerationModule,
@@ -28,11 +32,12 @@ import { RappelService } from './rappel.service';
     // ne dépend que du courrier et des préférences d'email.
     BureauModule,
   ],
-  controllers: [NotificationController],
+  controllers: [NotificationController, AnnonceController],
   providers: [
     NotificationService,
     AlerteTresorerieService,
     RappelService,
+    AnnonceService,
     CanalNotificationJournal,
     { provide: CANAL_NOTIFICATION, useExisting: CanalNotificationJournal },
   ],
